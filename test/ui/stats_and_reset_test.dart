@@ -42,12 +42,12 @@ GameState _nearClearState() {
 }
 
 GameState _gameOverNextMoveState() {
-  // Leave (0, 7), (7, 0), and (7, 7) empty so placing single at (7, 7)
-  // neither clears row 7 nor col 7, while two 2x2 squares cannot fit.
+  // Keep one antidiagonal gap in every row and column, plus the target.
+  // The last single at (7, 7) clears no lines; neither square2 can fit.
   final board = List<int?>.filled(64, 2);
-  board[7] = null;
-  board[56] = null;
-  board[63] = null;
+  for (final index in [7, 14, 21, 28, 35, 42, 49, 56, 63]) {
+    board[index] = null;
+  }
   return GameState(
     board: board,
     tray: [
