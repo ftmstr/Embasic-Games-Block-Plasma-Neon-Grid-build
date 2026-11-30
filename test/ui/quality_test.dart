@@ -710,10 +710,12 @@ void main() {
   testWidgets('I006 HomeScreen shows saved run summary and lets user start a fresh game',
       (tester) async {
     _screen(tester, 393, 873);
-    final repo = _MemoryGameRepository(_fixture());
+    final repo = _FreshRunRepository(_fixture());
+    final original = repo.initial.toJson();
     await tester.pumpWidget(BlockPlasmaApp(
       repository: repo,
       settingsRepository: _MemorySettingsRepository(const AppSettings()),
+      statsRepository: StartupStatsFixture(),
       feedbackService: GameFeedbackService(
         audio: _SpyAudioBackend(),
         haptics: _SpyHapticBackend(),
@@ -725,14 +727,55 @@ void main() {
     expect(find.text('PLAY'), findsOneWidget);
     expect(find.byKey(const ValueKey('home-new-game-button')), findsOneWidget);
 
+    expect(repo.initial.score, 73);
+    expect(repo.initial.bestScore, 100);
+    expect(repo.initial.turnId, 9);
+    expect(repo.initial.board[0], 1);
+    expect(repo.loaded, isNotEmpty);
+    expect(repo.loaded.last.state!.toJson(), original);
+    expect(repo.saved, isEmpty);
+    expect(find.byKey(const ValueKey('home-new-game-button')).hitTestable(),
+        findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('home-new-game-button')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-confirm-new-game')), findsOneWidget);
 
+    expect(repo.saved, isEmpty);
+    expect(repo.current!.toJson(), original);
+    expect(find.byKey(const ValueKey('home-confirm-new-game')).hitTestable(),
+        findsOneWidget);
+    final eventBoundary = repo.events.length;
+    final loadBoundary = repo.loaded.length;
     await tester.tap(find.byKey(const ValueKey('home-confirm-new-game')));
     await tester.pumpAndSettle();
     expect(find.text('SCORE 0'), findsOneWidget);
     expect(find.text('BEST 100'), findsOneWidget);
+    expect(find.text('SCORE 73'), findsNothing);
+    expect(find.byType(ClassicScreen), findsOneWidget);
+    expect(ModalRoute.of(tester.element(find.byType(ClassicScreen)))!.isCurrent,
+        isTrue);
+    expect(repo.saved, hasLength(1));
+    final fresh = repo.saved.single;
+    expect(fresh.score, 0);
+    expect(fresh.bestScore, 100);
+    expect(fresh.turnId, 0);
+    expect(fresh.combo, 0);
+    expect(fresh.board, List<int?>.filled(64, null));
+    expect(fresh.tray, hasLength(3));
+    expect(fresh.tray.whereType<Piece>(), hasLength(3));
+    expect(fresh.tray.every((piece) => piece != null &&
+        piece.isValid && PieceCatalog.all.any((p) => p.id == piece.id)), isTrue);
+    expect(fresh.gameOver, isFalse);
+    expect(GameEngine.hasLegalMove(fresh), isTrue);
+    expect(fresh.rngState, inInclusiveRange(0, 0xffffffff));
+    expect(repo.events.skip(eventBoundary), ['save', 'load']);
+    final actualLoads = repo.loaded.skip(loadBoundary).toList();
+    expect(actualLoads, hasLength(1));
+    expect(actualLoads.single.status, LoadStatus.loaded);
+    expect(actualLoads.single.state!.toJson(), fresh.toJson());
+    expect(repo.current!.toJson(), fresh.toJson());
+    expect(repo.initial.toJson(), original);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('I006 BlockPlasmaApp switching language to TR updates Home and Classic screens',
@@ -949,6 +992,41 @@ void main() {
     expect(find.text('Previous game recovered from backup'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+}
+
+// F044 only: a successful save is observable on the next actual app load.
+class _FreshRunRepository implements GameRepository {
+  _FreshRunRepository(this.initial) : current = initial;
+
+  final GameState initial;
+  GameState? current;
+  final saved = <GameState>[];
+  final loaded = <LoadResult>[];
+  final events = <String>[];
+
+  @override
+  Future<LoadResult> load() async {
+    final snapshot = current;
+    final result = snapshot == null
+        ? const LoadResult(LoadStatus.empty)
+        : LoadResult(LoadStatus.loaded, snapshot);
+    loaded.add(result);
+    events.add('load');
+    return result;
+  }
+
+  @override
+  Future<void> save(GameState snapshot) async {
+    current = snapshot;
+    saved.add(snapshot);
+    events.add('save');
+  }
+
+  @override
+  Future<void> clear() async {
+    current = null;
+    events.add('clear');
+  }
 }
 
 class _RecordingRecoveryRepository extends _StatusGameRepository {
