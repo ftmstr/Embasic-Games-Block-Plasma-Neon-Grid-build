@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../support/startup_fixtures.dart';
+import '../support/compact_route_test_support.dart';
 
 import 'package:block_plasma_neon_grid/data/app_settings.dart';
 import 'package:block_plasma_neon_grid/data/game_repository.dart';
@@ -515,12 +516,16 @@ void main() {
   testWidgets('I007-R003 Turkish GameOver with unlocked badges renders without overflow at 320x640 2.0x',
       (tester) async {
     _screen(tester, 320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final gameRepo = _MemoryGameRepository(_gameOverNextMoveState());
+    final statsRepo = _MemoryStatsRepository(const PlayerStats());
     await tester.pumpWidget(MediaQuery(
       data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
       child: BlockPlasmaApp(
-        repository: _MemoryGameRepository(_gameOverNextMoveState()),
+        repository: gameRepo,
         settingsRepository: _MemorySettingsRepository(const AppSettings(localeCode: 'tr')),
-        statsRepository: _MemoryStatsRepository(const PlayerStats()),
+        statsRepository: statsRepo,
         feedbackService: GameFeedbackService(
           audio: _NoopAudioBackend(),
           haptics: _NoopHapticBackend(),
@@ -530,16 +535,47 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
 
+    final play = find.byKey(const ValueKey('home-play-button'));
+    expectCompactScale(tester, play, 2);
+    await revealCompactTarget(tester, play);
     await tester.tap(find.byKey(const ValueKey('home-play-button')));
     await tester.pumpAndSettle();
-    await tester.tap(find.bySemanticsLabel('Tray slot 1'));
+    expect(find.byType(ClassicScreen), findsOneWidget);
+    expect(ModalRoute.of(tester.element(find.byType(ClassicScreen)))!.isCurrent, isTrue);
+    expect(find.text('SKOR 99'), findsOneWidget);
+    expect(gameRepo.state!.turnId, 10);
+    expect(gameRepo.state!.rngState, 12);
+    final initial = gameRepo.state!.toJson();
+    final tray = find.byKey(const ValueKey('tray-select-0'));
+    expectCompactScale(tester, tray, 2);
+    await revealCompactTarget(tester, tray);
+    expect(find.bySemanticsLabel('Tray slot 1'), findsOneWidget);
+    expect(gameRepo.state!.toJson(), initial);
+    await tester.tap(tray);
     await tester.pump();
-    await tester.tap(find.bySemanticsLabel('Drop cell row 8 column 8'));
+    final cell = find.byKey(const ValueKey('board-tap-63'));
+    await revealCompactTarget(tester, cell);
+    expect(find.bySemanticsLabel('Drop cell row 8 column 8'), findsOneWidget);
+    expect(gameRepo.state!.toJson(), initial);
+    await tester.tap(cell);
     await tester.pumpAndSettle();
 
     expect(tester.takeException(), isNull);
     expect(find.text(AppStrings.of('tr').gameOverTitle), findsOneWidget);
     expect(find.byKey(const ValueKey('gameover-badges-summary')), findsOneWidget);
+    expect(gameRepo.state!.score, 104);
+    expect(gameRepo.state!.turnId, 11);
+    expect(gameRepo.state!.rngState, 12);
+    expect(gameRepo.state!.gameOver, isTrue);
+    expect(statsRepo.current.gamesPlayed, 1);
+    expect(statsRepo.current.totalBlocksPlaced, 1);
+    expect(statsRepo.current.totalLinesCleared, 0);
+    expect(statsRepo.current.unlockedBadges, contains('century_100'));
+    expect(find.text('SKOR 104'), findsOneWidget);
+    final badges = find.byKey(const ValueKey('gameover-badges-summary'));
+    expectCompactScale(tester, badges, 2);
+    await revealCompactTarget(tester, badges);
+    expect(tester.takeException(), isNull);
   });
 }
 

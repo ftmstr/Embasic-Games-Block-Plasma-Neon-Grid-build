@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import '../support/startup_fixtures.dart';
+import '../support/compact_route_test_support.dart';
 
 import 'package:block_plasma_neon_grid/data/app_settings.dart';
 import 'package:block_plasma_neon_grid/data/game_repository.dart';
@@ -143,18 +144,36 @@ void main() {
       (tester) async {
     _screen(tester, 320, 640);
     final repo = _MemoryGameRepository(_fixture(over: true));
+    final original = repo.initial.toJson();
     await tester.pumpWidget(MaterialApp(home: HomeScreen(repository: repo,
       settingsRepository: StartupSettingsFixture(),
       statsRepository: StartupStatsFixture())));
+    await tester.pumpAndSettle();
+    final play = find.byKey(const ValueKey('home-play-button'));
+    expectCompactScale(tester, play, 1);
+    await revealCompactTarget(tester, play);
     await tester.tap(find.text('PLAY'));
     await tester.pumpAndSettle();
+    expect(find.byType(ClassicScreen), findsOneWidget);
+    expect(ModalRoute.of(tester.element(find.byType(ClassicScreen)))!.isCurrent, isTrue);
     expect(tester.takeException(), isNull);
     expect(find.text('PLASMA OVERLOAD'), findsOneWidget);
     expect(find.text('RETRY'), findsOneWidget);
     expect(find.text('HOME'), findsOneWidget);
+    expectCompactScale(tester, find.text('HOME'), 1);
+    await revealCompactTarget(tester, find.text('RETRY'));
+    await revealCompactTarget(tester, find.text('HOME'));
     await tester.tap(find.text('HOME'));
     await tester.pumpAndSettle();
     expect(find.text('PLAY'), findsOneWidget);
+    expect(find.byType(ClassicScreen), findsNothing);
+    expect(find.byType(HomeScreen), findsOneWidget);
+    expect(ModalRoute.of(tester.element(find.byType(HomeScreen)))!.isCurrent, isTrue);
+    await revealCompactTarget(tester, play);
+    expectCompactScale(tester, play, 1);
+    expect(repo.initial.toJson(), original);
+    expect(repo.saved.every((snapshot) => snapshot.turnId == 9 && snapshot.score == 73), isTrue);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('UI-QA invalid occupied drop leaves state and disk untouched',
@@ -862,10 +881,14 @@ void main() {
   testWidgets('I006-R003 TR Home saved run at 320x640 2.0x and reactive storageNotice',
       (tester) async {
     _screen(tester, 320, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final repo = _RecordingRecoveryRepository(_fixture());
+    final original = repo.initial.toJson();
     await tester.pumpWidget(MediaQuery(
       data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
       child: BlockPlasmaApp(
-        repository: _StatusGameRepository(LoadStatus.recovered, _fixture()),
+        repository: repo,
         settingsRepository: _MemorySettingsRepository(const AppSettings(localeCode: 'tr')),
         feedbackService: GameFeedbackService(
           audio: _SpyAudioBackend(),
@@ -879,19 +902,64 @@ void main() {
     expect(find.text('OYNA'), findsOneWidget);
     expect(find.text('YENİ OYUN'), findsOneWidget);
 
+    final play = find.byKey(const ValueKey('home-play-button'));
+    expectCompactScale(tester, play, 2);
+    await revealCompactTarget(tester, play);
     await tester.tap(find.byKey(const ValueKey('home-play-button')));
     await tester.pumpAndSettle();
+    expect(find.byType(ClassicScreen), findsOneWidget);
+    expect(ModalRoute.of(tester.element(find.byType(ClassicScreen)))!.isCurrent, isTrue);
     expect(tester.takeException(), isNull);
     expect(find.text('Önceki oyun yedekten kurtarıldı'), findsOneWidget);
+    final trNotice = find.text('Önceki oyun yedekten kurtarıldı');
+    expectCompactScale(tester, trNotice, 2);
+    await revealCompactTarget(tester, trNotice);
+    expect(find.text('SKOR 73'), findsOneWidget);
+    expect(find.text('EN İYİ 100'), findsOneWidget);
 
+    expect(find.byTooltip('Duraklat').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Duraklat'));
     await tester.pumpAndSettle();
+    final toggle = find.byKey(const ValueKey('pause-language-toggle'));
+    expectCompactScale(tester, toggle, 2);
+    await revealCompactTarget(tester, toggle);
     await tester.tap(find.byKey(const ValueKey('pause-language-toggle')));
     await tester.pumpAndSettle();
+    final resume = find.text('CONTINUE');
+    expectCompactScale(tester, resume, 2);
+    await revealCompactTarget(tester, resume);
     await tester.tap(find.text('CONTINUE'));
     await tester.pumpAndSettle();
     expect(find.text('Previous game recovered from backup'), findsOneWidget);
+    final enNotice = find.text('Previous game recovered from backup');
+    expectCompactScale(tester, enNotice, 2);
+    await revealCompactTarget(tester, enNotice);
+    expect(find.text('SCORE 73'), findsOneWidget);
+    expect(find.text('BEST 100'), findsOneWidget);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(find.byType(ClassicScreen), findsOneWidget);
+    expect(find.byTooltip('Pause').hitTestable(), findsOneWidget);
+    await tester.tap(find.byTooltip('Pause'));
+    await tester.pumpAndSettle();
+    await revealCompactTarget(tester, find.text('CONTINUE'));
+    await tester.tap(find.text('CONTINUE'));
+    await tester.pumpAndSettle();
+    expect(repo.saved.length, greaterThanOrEqualTo(2));
+    for (final saved in repo.saved) {
+      expect(saved.toJson(), original);
+    }
+    expect(repo.initial.toJson(), original);
+    expect(find.text('Previous game recovered from backup'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
+}
+
+class _RecordingRecoveryRepository extends _StatusGameRepository {
+  _RecordingRecoveryRepository(GameState initial)
+      : super(LoadStatus.recovered, initial);
+  final saved = <GameState>[];
+  @override
+  Future<void> save(GameState snapshot) async => saved.add(snapshot);
 }
 
 class _StatusGameRepository implements GameRepository {
