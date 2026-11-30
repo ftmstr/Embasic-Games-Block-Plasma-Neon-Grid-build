@@ -9,10 +9,46 @@ if [[ -z "$APK" || ! -s "$APK" ]]; then
   echo 'SMOKE-FAIL: APK missing'; exit 2
 fi
 TMP="$(mktemp -d)"
-trap 'rm -rf "$TMP"' EXIT
 UI_XML="$TMP/window.xml"
 SHOT_DIR="${GITHUB_WORKSPACE:-.}/android-gameplay-screens"
 mkdir -p "$SHOT_DIR"
+DIAG="$SHOT_DIR/diagnostics"
+mkdir -p "$DIAG"
+SELECTOR="$(dirname "${BASH_SOURCE[0]}")/native_ui_selector.py"
+SELFTEST="$(dirname "${BASH_SOURCE[0]}")/test_native_ui_selector.py"
+CAPTURE_SEQ=0
+WIDTH=0
+HEIGHT=0
+CHECKPOINT=bootstrap
+on_exit() {
+  local status=$?
+  trap - EXIT
+  if (( status != 0 )); then
+    set +e
+    printf 'exit=%s checkpoint=%s\n' "$status" "$CHECKPOINT" > "$DIAG/failure.txt"
+    timeout 15s adb exec-out screencap -p > "$DIAG/failure.png" 2>> "$DIAG/failure.txt"
+    # Unique path: never use a previous hierarchy as failure evidence.
+    local remote="/sdcard/bp-ng-failure-$(basename "$TMP").xml"
+    if timeout 15s adb shell uiautomator dump "$remote" >> "$DIAG/failure.txt" 2>&1 &&
+       timeout 15s adb exec-out cat "$remote" > "$DIAG/failure.xml.tmp" 2>> "$DIAG/failure.txt" &&
+       python3 "$SELECTOR" "$DIAG/failure.xml.tmp" validate 1 1 >> "$DIAG/failure.txt" 2>&1; then
+      mv "$DIAG/failure.xml.tmp" "$DIAG/failure.xml"
+    else
+      rm -f "$DIAG/failure.xml.tmp"
+      echo 'fresh failure XML unavailable' >> "$DIAG/failure.txt"
+    fi
+    timeout 5s adb shell rm -f "$remote" >> "$DIAG/failure.txt" 2>&1
+    timeout 10s adb shell wm size >> "$DIAG/failure.txt" 2>&1
+    timeout 10s adb shell wm density >> "$DIAG/failure.txt" 2>&1
+    timeout 10s adb shell dumpsys activity activities | grep -F "$PACKAGE" | tail -n 20 >> "$DIAG/failure.txt"
+    timeout 10s adb shell run-as "$PACKAGE" cat files/game-state.json > "$DIAG/failure-game-state.json" 2>> "$DIAG/failure.txt"
+    timeout 10s adb logcat -d -s flutter:I '*:S' | grep 'BP-NG-GESTURE' | tail -n 100 > "$DIAG/failure-gestures.txt"
+  fi
+  rm -rf "$TMP"
+  exit "$status"
+}
+trap on_exit EXIT
+python3 "$SELFTEST" 2>&1 | tee "$DIAG/selector-selftest.log"
 capture_screen() {
   local name="$1"
   local output="$SHOT_DIR/$name.png"
@@ -55,45 +91,87 @@ assert actual == wanted
 PY
 echo 'SMOKE-APP-SANDBOX-SEED-PASS'
 capture_ui() {
-  adb shell uiautomator dump /sdcard/bp-ng-window.xml >/dev/null 2>&1 || true
-  adb exec-out cat /sdcard/bp-ng-window.xml > "$UI_XML" 2>/dev/null || true
+  CAPTURE_SEQ=$((CAPTURE_SEQ + 1))
+  local remote="/sdcard/bp-ng-$(basename "$TMP")-$CAPTURE_SEQ.xml"
+  local partial="$UI_XML.partial" dimensions
+  rm -f "$UI_XML" "$partial"
+  if ! adb shell uiautomator dump "$remote" >> "$DIAG/capture.log" 2>&1 ||
+     ! adb exec-out cat "$remote" > "$partial" 2>> "$DIAG/capture.log"; then
+    echo "SMOKE-CAPTURE-FAIL sequence=$CAPTURE_SEQ dump/read" >&2
+    adb shell rm -f "$remote" >/dev/null 2>&1 || true
+    rm -f "$partial"
+    return 1
+  fi
+  adb shell rm -f "$remote" >/dev/null 2>&1 || true
+  if ! dimensions="$(adb shell wm size | tr -d '\r' | sed -nE 's/^(Physical|Override) size: ([0-9]+)x([0-9]+)$/\2 \3/p' | tail -n 1)" || [[ -z "$dimensions" ]]; then
+    echo 'SMOKE-CAPTURE-FAIL viewport' >&2
+    rm -f "$partial"
+    return 1
+  fi
+  read -r WIDTH HEIGHT <<< "$dimensions"
+  if ! python3 "$SELECTOR" "$partial" validate "$WIDTH" "$HEIGHT" >> "$DIAG/capture.log" 2>&1; then
+    echo "SMOKE-CAPTURE-FAIL sequence=$CAPTURE_SEQ XML invalid" >&2
+    rm -f "$partial"
+    return 1
+  fi
+  mv "$partial" "$UI_XML"
+  echo "SMOKE-CAPTURE-PASS sequence=$CAPTURE_SEQ viewport=${WIDTH}x${HEIGHT}" >> "$DIAG/capture.log"
 }
 locate_ui() {
-  python3 - "$UI_XML" "$1" <<'PY'
-import re,sys,xml.etree.ElementTree as ET
-try: root=ET.parse(sys.argv[1]).getroot()
-except (OSError,ET.ParseError): sys.exit(1)
-needle=sys.argv[2].upper()
-for node in root.iter('node'):
-    label=(node.get('text','')+' '+node.get('content-desc','')).upper()
-    if needle not in label: continue
-    bounds=[int(x) for x in re.findall(r'\d+',node.get('bounds',''))]
-    if len(bounds)==4:
-        print((bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2)
-        sys.exit(0)
-sys.exit(1)
-PY
+  local role=semantic
+  if [[ "$1" == PLAY ]]; then role=action; fi
+  python3 "$SELECTOR" "$UI_XML" "$role" "$WIDTH" "$HEIGHT" "$1"
 }
 wait_ui() {
-  local needle="$1"
-  for _ in $(seq 1 14); do
-    capture_ui
-    if locate_ui "$needle" >/dev/null; then return 0; fi
+  local needle="$1" attempt
+  for attempt in $(seq 1 14); do
+    if capture_ui; then
+      if [[ "$needle" == SCORE\ * ]]; then
+        if python3 "$SELECTOR" "$UI_XML" classic "$WIDTH" "$HEIGHT" "${needle#SCORE }"; then return 0; fi
+      elif locate_ui "$needle" >/dev/null; then return 0; fi
+    fi
+    echo "SMOKE-WAIT attempt=$attempt label=$needle" >&2
     sleep 2
   done
-  echo "SMOKE-FAIL: UI text not found: $needle"
+  echo "SMOKE-FAIL: UI text or route not found: $needle"
   return 1
+}
+# Diagnostic files live below the nine canonical root PNGs.
+tap_play() {
+  local sequence="$1" click x y
+  CHECKPOINT="$sequence-pre-tap"
+  capture_ui
+  click="$(locate_ui 'PLAY')"
+  read -r x y <<< "$click"
+  cp "$UI_XML" "$DIAG/$sequence-pre-tap.xml"
+  adb exec-out screencap -p > "$DIAG/$sequence-pre-tap.png"
+  adb shell run-as "$PACKAGE" cat files/game-state.json > "$DIAG/$sequence-pre-tap.json"
+  echo "SMOKE-TAP sequence=$sequence label=PLAY point=$x,$y viewport=${WIDTH}x${HEIGHT}" | tee -a "$DIAG/taps.log"
+  CHECKPOINT="$sequence-post-tap"
+  adb shell input tap "$x" "$y"
+  adb exec-out screencap -p > "$DIAG/$sequence-post-tap.png"
+  if capture_ui; then cp "$UI_XML" "$DIAG/$sequence-post-tap.xml"; fi
+}
+verify_restore_snapshot() {
+  local sequence="$1" expected="$2"
+  cp "$UI_XML" "$DIAG/$sequence-accepted.xml"
+  adb shell run-as "$PACKAGE" cat files/game-state.json > "$DIAG/$sequence-accepted.json"
+  python3 - "$expected" "$DIAG/$sequence-accepted.json" <<'PY2'
+import json,sys
+with open(sys.argv[1],encoding='utf-8') as f: wanted=json.load(f)
+with open(sys.argv[2],encoding='utf-8') as f: actual=json.load(f)
+assert actual == wanted, 'restore snapshot differs from expected committed state'
+print('SMOKE-EXACT-RESTORE-SNAPSHOT-PASS')
+PY2
 }
 launch_and_check() {
   local sequence="$1"
   adb shell am start -W -n "$ACTIVITY"
   wait_ui 'PLAY'
   if [[ "$sequence" == "first" ]]; then capture_screen "01-real-android-home"; fi
-  local click
-  click="$(locate_ui 'PLAY')"
-  read -r x y <<< "$click"
-  adb shell input tap "$x" "$y"
+  tap_play "$sequence"
   wait_ui 'SCORE 73'
+  verify_restore_snapshot "$sequence" "$TMP/fixture.json"
   adb shell pidof "$PACKAGE" >/dev/null
   if [[ "$sequence" == "first" ]]; then
     capture_screen "02-real-android-gameplay-score73"
@@ -135,6 +213,7 @@ capture_gesture_trace() {
   fi
   echo "SMOKE-GESTURE-TRACE-END $checkpoint"
 }
+CHECKPOINT=positive-drag
 adb logcat -c || true
 wait_ui 'Tray slot 1'
 wait_ui 'Drop cell row 8 column 8'
@@ -149,7 +228,7 @@ capture_gesture_trace 'positive-drag'
 if ! wait_ui 'SCORE 78'; then
   capture_gesture_trace 'positive-drag-failed'
   echo 'SMOKE-DRAG-FAIL: capturing the untouched/changed game state'
-  capture_screen 'diagnostic-failed-native-drag'
+  capture_screen 'diagnostics/diagnostic-failed-native-drag'
   adb shell run-as "$PACKAGE" cat files/game-state.json || true
   exit 1
 fi
@@ -183,11 +262,9 @@ capture_screen "04-real-android-gameplay-after-drag"
 adb shell am force-stop "$PACKAGE"
 adb shell am start -W -n "$ACTIVITY"
 wait_ui 'PLAY'
-capture_ui
-click="$(locate_ui 'PLAY')"
-read -r replay_x replay_y <<< "$click"
-adb shell input tap "$replay_x" "$replay_y"
+tap_play drag-relaunch
 wait_ui 'SCORE 78'
+verify_restore_snapshot drag-relaunch "$TMP/drag-committed.json"
 verify_drag_save "$TMP/drag-relaunched.json"
 python3 - "$TMP/drag-committed.json" "$TMP/drag-relaunched.json" <<'PY'
 import json,sys
@@ -203,6 +280,8 @@ echo 'SMOKE-REAL-DRAG-RELAUNCH-RNG-TURN-BOARD-PASS'
 check_rejected_native_drag() {
   local label="$1" from_slot="$2" release_x="$3" release_y="$4"
   local start_x start_y
+  CHECKPOINT="negative-$label"
+  capture_ui
   read -r start_x start_y <<< "$(locate_ui "Tray slot $from_slot")"
   adb shell run-as "$PACKAGE" cat files/game-state.json > "$TMP/negative-before.json"
   echo "DRAG-NEGATIVE-$label FROM $start_x $start_y TO $release_x $release_y"
@@ -230,6 +309,7 @@ check_rejected_native_drag 'OUTSIDE' 2 "$from_x" 220
 # canonical dimensions come from 05 UI Design and 09 QA plans.
 for viewport in '320 640' '360 800' '393 873' '412 915'; do
   read -r width height <<< "$viewport"
+  CHECKPOINT="responsive-${width}x${height}"
   adb shell wm size "${width}x${height}"
   adb shell wm density 160
   sleep 2
