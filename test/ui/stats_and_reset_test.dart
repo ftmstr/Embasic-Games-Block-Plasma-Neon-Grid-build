@@ -193,14 +193,32 @@ void main() {
     await tester.pumpAndSettle();
 
     final clearTile = find.byKey(const ValueKey('settings-clear-data'));
-    await tester.ensureVisible(clearTile);
+    final settingsList = find.descendant(
+      of: find.byType(SettingsScreen),
+      matching: find.byType(ListView),
+    );
+    final scrollable = find.descendant(
+      of: settingsList,
+      matching: find.byType(Scrollable),
+    );
+    expect(scrollable, findsOneWidget);
+    await tester.scrollUntilVisible(
+      clearTile, 160, scrollable: scrollable, maxScrolls: 20,
+    );
+    await tester.pumpAndSettle();
+    expect(clearTile.hitTestable(), findsOneWidget);
     await tester.tap(clearTile);
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(gameRepo.clearCalls, 0);
+    expect(find.byKey(const ValueKey('settings-confirm-clear-data')).hitTestable(),
+        findsOneWidget);
 
     await tester.tap(find.byKey(const ValueKey('settings-confirm-clear-data')));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
+    expect(find.byType(AlertDialog), findsNothing);
 
     expect(gameRepo.clearCalls, 1);
     expect(statsRepo.current, const PlayerStats());

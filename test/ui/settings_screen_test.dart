@@ -86,12 +86,29 @@ void main() {
       'settings-credits',
     ]) {
       final item = find.byKey(ValueKey(keyId));
-      await tester.ensureVisible(item);
+      final settingsList = find.descendant(
+        of: find.byType(SettingsScreen),
+        matching: find.byType(ListView),
+      );
+      final scrollable = find.descendant(
+        of: settingsList,
+        matching: find.byType(Scrollable),
+      );
+      expect(scrollable, findsOneWidget);
+      await tester.scrollUntilVisible(
+        item, 160, scrollable: scrollable, maxScrolls: 20,
+      );
+      await tester.pumpAndSettle();
+      expect(item.hitTestable(), findsOneWidget);
       await tester.tap(item);
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
+      expect(find.byType(AlertDialog), findsOneWidget);
+      expect(find.byKey(const ValueKey('info-dialog-close')).hitTestable(),
+          findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('info-dialog-close')));
       await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
     }
   });
 }
