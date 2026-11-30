@@ -133,8 +133,22 @@ void main() {
     expect(statsRepo.current.unlockedBadges, contains('first_clear'));
     expect(statsRepo.current.gamesPlayed, 0);
 
+    final firstState = tester.state<State<ClassicScreen>>(find.byType(ClassicScreen));
+    final firstSnapshot = gameRepo.state!.toJson();
+    final firstStats = statsRepo.current.toJson();
+    final firstLoads = gameRepo.loadCalls;
+    final firstSaves = gameRepo.saveCalls;
+    final firstStatsSaves = statsRepo.saveCalls;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(firstState.mounted, isFalse);
+    expect(find.byType(ClassicScreen), findsNothing);
+    expect(find.byType(Navigator), findsNothing);
+
     final endRepo = _MemoryGameRepository(_gameOverNextMoveState());
     final endStatsRepo = _MemoryStatsRepository(const PlayerStats());
+    expect(endRepo.loadCalls, 0);
+    expect(endStatsRepo.loadCalls, 0);
     await tester.pumpWidget(MaterialApp(
       home: ClassicScreen(
         repository: endRepo,
@@ -148,16 +162,43 @@ void main() {
     ));
     await tester.pumpAndSettle();
 
+    final endState = tester.state<State<ClassicScreen>>(find.byType(ClassicScreen));
+    expect(identical(firstState, endState), isFalse);
+    expect(endState.mounted, isTrue);
+    expect(endRepo.loadCalls, 1);
+    expect(endStatsRepo.loadCalls, 1);
+    expect(endRepo.saveCalls, 0);
+    expect(endRepo.state!.turnId, 10);
+    expect(endRepo.state!.rngState, 12);
+    expect(find.text('SCORE 99'), findsOneWidget);
+    expect(find.text('BEST 99'), findsOneWidget);
+    expect(find.bySemanticsLabel('Tray slot 1').hitTestable(), findsOneWidget);
     await tester.tap(find.bySemanticsLabel('Tray slot 1'));
     await tester.pump();
     await tester.tap(find.bySemanticsLabel('Drop cell row 8 column 8'));
     await tester.pumpAndSettle();
 
+    expect(endRepo.state!.score, 104);
+    expect(endRepo.state!.turnId, 11);
+    expect(endRepo.state!.rngState, 12);
+    expect(endRepo.state!.gameOver, isTrue);
+    expect(endRepo.saveCalls, 1);
+    expect(find.text('SCORE 104'), findsOneWidget);
+    expect(endStatsRepo.current.totalBlocksPlaced, 1);
+    expect(endStatsRepo.current.totalLinesCleared, 0);
     expect(endStatsRepo.current.gamesPlayed, 1);
     expect(endStatsRepo.current.bestScore, greaterThanOrEqualTo(100));
     expect(endStatsRepo.current.unlockedBadges, contains('century_100'));
     expect(find.text(AppStrings.of('en').gameOverTitle), findsOneWidget);
     expect(find.byKey(const ValueKey('gameover-badges-summary')), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(endStatsRepo.current.gamesPlayed, 1);
+    expect(endStatsRepo.saveCalls, 1);
+    expect(gameRepo.state!.toJson(), firstSnapshot);
+    expect(statsRepo.current.toJson(), firstStats);
+    expect(gameRepo.loadCalls, firstLoads);
+    expect(gameRepo.saveCalls, firstSaves);
+    expect(statsRepo.saveCalls, firstStatsSaves);
   });
 
   testWidgets('SettingsScreen Clear Local Data confirms and resets game, stats, and settings',
@@ -389,30 +430,86 @@ void main() {
     expect(settingsRepo.saveCalls, 0);
     expect(statsRepo.saveCalls, 0);
 
+    expect(gameRepo.state, isNull);
+    expect(gameRepo.clearCalls, 1);
+    expect(statsRepo.lastSaved, const PlayerStats());
+    final firstApp = tester.state<State<BlockPlasmaApp>>(find.byType(BlockPlasmaApp));
+    final firstNavigator = tester.state<NavigatorState>(find.byType(Navigator));
+    final firstLoads = gameRepo.loadCalls;
+    final firstSaves = gameRepo.saveCalls;
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pumpAndSettle();
+    expect(firstApp.mounted, isFalse);
+    expect(firstNavigator.mounted, isFalse);
+    expect(find.byType(SettingsScreen), findsNothing);
+    expect(find.byType(Navigator), findsNothing);
+
     // Partial failure sync check: stats/game clear succeeds while settings.clear throws.
+    final partialGame = _MemoryGameRepository(_nearClearState());
+    final partialSettings = _FailingClearSettingsRepository(const AppSettings(localeCode: 'tr'));
+    final partialStats = _MemoryStatsRepository(const PlayerStats(bestScore: 220));
     await tester.pumpWidget(BlockPlasmaApp(
-      repository: _MemoryGameRepository(_nearClearState()),
-      settingsRepository: _FailingClearSettingsRepository(const AppSettings(localeCode: 'tr')),
-      statsRepository: _MemoryStatsRepository(const PlayerStats(bestScore: 220)),
+      repository: partialGame,
+      settingsRepository: partialSettings,
+      statsRepository: partialStats,
       feedbackService: GameFeedbackService(
         audio: _NoopAudioBackend(),
         haptics: _NoopHapticBackend(),
       ),
     ));
     await tester.pumpAndSettle();
+    final secondApp = tester.state<State<BlockPlasmaApp>>(find.byType(BlockPlasmaApp));
+    final secondNavigator = tester.state<NavigatorState>(find.byType(Navigator));
+    expect(identical(firstApp, secondApp), isFalse);
+    expect(identical(firstNavigator, secondNavigator), isFalse);
+    expect(secondApp.mounted, isTrue);
+    expect(partialGame.loadCalls, greaterThanOrEqualTo(1));
+    expect(partialSettings.loadCalls, 1);
+    expect(partialStats.loadCalls, 1);
+    expect(partialStats.current.bestScore, 220);
+    expect(find.text('OYNA'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-continue-card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-settings-button')).hitTestable(), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('home-settings-button')));
     await tester.pumpAndSettle();
     final clearTile2 = find.byKey(const ValueKey('settings-clear-data'));
-    await tester.ensureVisible(clearTile2);
+    final settingsList = find.descendant(
+      of: find.byType(SettingsScreen), matching: find.byType(ListView),
+    );
+    final scrollable = find.descendant(
+      of: settingsList, matching: find.byType(Scrollable),
+    );
+    expect(scrollable, findsOneWidget);
+    await tester.scrollUntilVisible(clearTile2, 160, scrollable: scrollable, maxScrolls: 20);
+    await tester.pumpAndSettle();
+    expect(clearTile2.hitTestable(), findsOneWidget);
     await tester.tap(clearTile2);
     await tester.pumpAndSettle();
+    expect(partialGame.clearCalls, 0);
+    expect(partialSettings.clearCalls, 0);
+    expect(partialStats.clearCalls, 0);
+    expect(find.byKey(const ValueKey('settings-confirm-clear-data')).hitTestable(), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('settings-confirm-clear-data')));
     await tester.pumpAndSettle();
 
     expect(find.text(AppStrings.of('tr').clearDataFailedNotice), findsOneWidget);
+    expect(partialSettings.clearCalls, 1);
+    expect(partialGame.clearCalls, 1);
+    expect(partialGame.state, isNull);
+    expect(partialStats.clearCalls, 1);
+    expect(partialStats.current, const PlayerStats());
+    expect(partialSettings.current.localeCode, 'tr');
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('home-continue-card')), findsNothing);
+    expect(find.text('OYNA'), findsOneWidget);
+    expect(gameRepo.state, isNull);
+    expect(gameRepo.clearCalls, 1);
+    expect(gameRepo.loadCalls, firstLoads);
+    expect(gameRepo.saveCalls, firstSaves);
+    expect(settingsRepo.saveCalls, 0);
+    expect(statsRepo.saveCalls, 0);
+    expect(statsRepo.lastSaved, const PlayerStats());
   });
 
   testWidgets('I007-R003 Turkish GameOver with unlocked badges renders without overflow at 320x640 2.0x',
@@ -450,14 +547,20 @@ class _MemoryGameRepository implements GameRepository {
   _MemoryGameRepository(this.state);
   GameState? state;
   int clearCalls = 0;
+  int loadCalls = 0;
+  int saveCalls = 0;
 
   @override
-  Future<LoadResult> load() async => state == null
-      ? const LoadResult(LoadStatus.empty)
-      : LoadResult(LoadStatus.loaded, state);
+  Future<LoadResult> load() async {
+    loadCalls++;
+    return state == null
+        ? const LoadResult(LoadStatus.empty)
+        : LoadResult(LoadStatus.loaded, state);
+  }
 
   @override
   Future<void> save(GameState snapshot) async {
+    saveCalls++;
     state = snapshot;
   }
 
@@ -506,15 +609,21 @@ class _DelayedSettingsRepository implements SettingsRepository {
 class _FailingClearSettingsRepository implements SettingsRepository {
   _FailingClearSettingsRepository(this.current);
   final AppSettings current;
+  int loadCalls = 0;
+  int clearCalls = 0;
 
   @override
-  Future<AppSettings> load() async => current;
+  Future<AppSettings> load() async {
+    loadCalls++;
+    return current;
+  }
 
   @override
   Future<void> save(AppSettings settings) async {}
 
   @override
   Future<void> clear() async {
+    clearCalls++;
     throw StateError('Disk error');
   }
 }
@@ -522,17 +631,25 @@ class _FailingClearSettingsRepository implements SettingsRepository {
 class _MemoryStatsRepository implements StatsRepository {
   _MemoryStatsRepository(this.current);
   PlayerStats current;
+  int loadCalls = 0;
+  int saveCalls = 0;
+  int clearCalls = 0;
 
   @override
-  Future<PlayerStats> load() async => current;
+  Future<PlayerStats> load() async {
+    loadCalls++;
+    return current;
+  }
 
   @override
   Future<void> save(PlayerStats stats) async {
+    saveCalls++;
     current = stats;
   }
 
   @override
   Future<void> clear() async {
+    clearCalls++;
     current = const PlayerStats();
   }
 }
