@@ -51,6 +51,11 @@ class PieceCatalog {
   ]);
 
   static Piece byId(String id) => all.firstWhere((p) => p.id == id);
+
+  static int colorIndexForPiece(Piece piece) {
+    final idx = all.indexWhere((p) => p.id == piece.id);
+    return idx < 0 ? 1 : (idx % 5) + 1;
+  }
 }
 
 class GameState {
@@ -135,7 +140,12 @@ class MoveResult {
   const MoveResult({required this.state, required this.accepted,
     required this.error, this.scoreDelta = 0,
     this.clearedRows = 0, this.clearedColumns = 0,
-    this.clearedCells = 0});
+    this.clearedCells = 0,
+    this.placedCellIndices = const [],
+    this.clearedCellIndices = const [],
+    this.clearedRowIndices = const [],
+    this.clearedColumnIndices = const [],
+    this.placedColorIndex = 0});
   final GameState state;
   final bool accepted;
   final MoveError error;
@@ -143,6 +153,11 @@ class MoveResult {
   final int clearedRows;
   final int clearedColumns;
   final int clearedCells;
+  final List<int> placedCellIndices;
+  final List<int> clearedCellIndices;
+  final List<int> clearedRowIndices;
+  final List<int> clearedColumnIndices;
+  final int placedColorIndex;
 }
 
 class _Rng {
@@ -204,9 +219,12 @@ class GameEngine {
     if (!canPlace(state, piece, action.row, action.col)) return reject(MoveError.overlap);
 
     final board = List<int?>.of(state.board);
-    final color = (PieceCatalog.all.indexWhere((p) => p.id == piece.id) % 5) + 1;
+    final color = PieceCatalog.colorIndexForPiece(piece);
+    final placedCells = <int>[];
     for (final offset in piece.offsets) {
-      board[(action.row + offset.y) * 8 + action.col + offset.x] = color;
+      final cellIndex = (action.row + offset.y) * 8 + action.col + offset.x;
+      board[cellIndex] = color;
+      placedCells.add(cellIndex);
     }
     final rows = <int>[];
     final columns = <int>[];
@@ -243,8 +261,19 @@ class GameEngine {
           bestScore: next.bestScore, combo: combo, rngState: rng.state,
           turnId: next.turnId, gameOver: true);
     }
-    return MoveResult(state: next, accepted: true, error: MoveError.none,
-        scoreDelta: delta, clearedRows: rows.length,
-        clearedColumns: columns.length, clearedCells: clear.length);
+    final clearList = List<int>.unmodifiable(clear.toList()..sort());
+    return MoveResult(
+        state: next,
+        accepted: true,
+        error: MoveError.none,
+        scoreDelta: delta,
+        clearedRows: rows.length,
+        clearedColumns: columns.length,
+        clearedCells: clear.length,
+        placedCellIndices: List<int>.unmodifiable(placedCells),
+        clearedCellIndices: clearList,
+        clearedRowIndices: List<int>.unmodifiable(rows),
+        clearedColumnIndices: List<int>.unmodifiable(columns),
+        placedColorIndex: color);
   }
 }

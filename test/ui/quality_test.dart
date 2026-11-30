@@ -1,5 +1,11 @@
+import 'dart:async';
+
+import 'package:block_plasma_neon_grid/data/app_settings.dart';
 import 'package:block_plasma_neon_grid/data/game_repository.dart';
+import 'package:block_plasma_neon_grid/design/neon_board_painter.dart';
+import 'package:block_plasma_neon_grid/design/tokens.dart';
 import 'package:block_plasma_neon_grid/domain/game_engine.dart';
+import 'package:block_plasma_neon_grid/features/game/feedback_service.dart';
 import 'package:block_plasma_neon_grid/main.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -298,4 +304,646 @@ void main() {
     final point = MatrixUtils.transformPoint(transform.transform, Offset.zero);
     expect(point.dy, -44);
   });
+
+  testWidgets('I003-R003 simultaneous second tray pointer does not corrupt active drag',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    await _buildClassic(tester, repo);
+    final finger1 = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('tray-select-0'))));
+    await tester.pump(const Duration(milliseconds: 50));
+    final finger2 = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('tray-select-1'))));
+    await tester.pump(const Duration(milliseconds: 30));
+    await finger1.moveTo(tester.getCenter(find.byKey(const ValueKey('board-tap-63'))));
+    await tester.pump(const Duration(milliseconds: 30));
+    await finger2.up();
+    await tester.pump(const Duration(milliseconds: 20));
+    await finger1.up();
+    await tester.pumpAndSettle();
+    expect(repo.saved, hasLength(1));
+    expect(repo.saved.single.board[63], 1);
+    expect(repo.saved.single.tray[0], isNull);
+    expect(repo.saved.single.tray[1], isNotNull);
+  });
+
+  testWidgets('I003-R003 long-press release without drag does not toggle tap selection',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    await _buildClassic(tester, repo);
+    final finger = await tester.startGesture(
+        tester.getCenter(find.byKey(const ValueKey('tray-select-0'))));
+    await tester.pump(const Duration(milliseconds: 850));
+    await finger.up();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('board-tap-63')));
+    await tester.pumpAndSettle();
+    expect(repo.saved, isEmpty);
+  });
+
+  testWidgets('I003-R003 tray preview color matches GameEngine settled color',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    await _buildClassic(tester, repo);
+    final slot1Finder = find.byKey(const ValueKey('tray-select-1'));
+    final boxes = tester.widgetList<DecoratedBox>(
+      find.descendant(of: slot1Finder, matching: find.byType(DecoratedBox)),
+    );
+    final expectedColor = PlasmaColors.block(
+      PieceCatalog.colorIndexForPiece(PieceCatalog.byId('double_h')),
+    );
+    expect(
+      boxes.any((b) => b.decoration is BoxDecoration &&
+          (b.decoration as BoxDecoration).color == expectedColor),
+      isTrue,
+    );
+  });
+
+  testWidgets('I003-R003 NeonBoardPainter shouldRepaint returns false on tray-selection rebuild',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    await _buildClassic(tester, repo);
+    final key = find.byKey(const ValueKey('plasma-board-canvas'));
+    final before = tester.widget<CustomPaint>(key).painter! as NeonBoardPainter;
+    await tester.tap(find.byKey(const ValueKey('tray-select-0')));
+    await tester.pump();
+    final after = tester.widget<CustomPaint>(key).painter! as NeonBoardPainter;
+    expect(after.shouldRepaint(before), isFalse);
+  });
+
+  testWidgets('I003-R003 deadlocked save with gameOver=false restores into PLASMA OVERLOAD',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final deadlocked = GameState(
+      board: List<int?>.filled(64, 1),
+      tray: [PieceCatalog.byId('single'), null, null],
+      score: 40,
+      bestScore: 100,
+      combo: 0,
+      rngState: 1,
+      turnId: 5,
+      gameOver: false,
+    );
+    final repo = _MemoryGameRepository(deadlocked);
+    await _buildClassic(tester, repo);
+    expect(find.text('PLASMA OVERLOAD'), findsOneWidget);
+  });
+
+  testWidgets('I004 line-clear animation settles cleanly without duplicate move commit',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final board = List<int?>.filled(64, null);
+    for (var c = 0; c < 7; c++) {
+      board[c] = 1;
+    }
+    final almostFullRow = GameState(
+      board: board,
+      tray: [PieceCatalog.byId('single'), PieceCatalog.byId('double_h'), null],
+      score: 10,
+      bestScore: 50,
+      combo: 0,
+      rngState: 314159265,
+      turnId: 4,
+    );
+    final repo = _MemoryGameRepository(almostFullRow);
+    await _buildClassic(tester, repo);
+
+    await tester.tap(find.byKey(const ValueKey('tray-select-0')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('board-tap-7')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 80));
+    final canvas = tester.widget<CustomPaint>(
+        find.byKey(const ValueKey('plasma-board-canvas')));
+    final painter = canvas.painter! as NeonBoardPainter;
+    expect(painter.effect, isNotNull);
+    expect(painter.effect!.clearedCells, hasLength(8));
+
+    await tester.pumpAndSettle();
+    expect(repo.saved, hasLength(1));
+    expect(repo.saved.single.turnId, 5);
+    expect(repo.saved.single.score, 10 + 5 + 80 + 20);
+    expect(find.text('COMBO × 1'), findsOneWidget);
+  });
+
+  testWidgets('I004 MediaQuery disableAnimations triggers ReduceMotion zero-particle mode',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final board = List<int?>.filled(64, null);
+    for (var c = 0; c < 7; c++) {
+      board[c] = 1;
+    }
+    final almostFullRow = GameState(
+      board: board,
+      tray: [PieceCatalog.byId('single'), null, null],
+      score: 0,
+      bestScore: 0,
+      combo: 0,
+      rngState: 77,
+      turnId: 1,
+    );
+    final repo = _MemoryGameRepository(almostFullRow);
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(disableAnimations: true),
+      child: MaterialApp(home: ClassicScreen(repository: repo)),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('tray-select-0')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('board-tap-7')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    final canvas = tester.widget<CustomPaint>(
+        find.byKey(const ValueKey('plasma-board-canvas')));
+    final painter = canvas.painter! as NeonBoardPainter;
+    expect(painter.effect?.particles ?? const [], isEmpty);
+
+    await tester.pumpAndSettle();
+    expect(repo.saved, hasLength(1));
+  });
+
+  testWidgets('I004-R003 animating gate blocks second move until line-clear completes',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final board = List<int?>.filled(64, null);
+    for (var c = 0; c < 7; c++) {
+      board[c] = 1;
+    }
+    final almostFullRow = GameState(
+      board: board,
+      tray: [PieceCatalog.byId('single'), PieceCatalog.byId('single'), null],
+      score: 10,
+      bestScore: 50,
+      combo: 0,
+      rngState: 314159265,
+      turnId: 4,
+    );
+    final repo = _MemoryGameRepository(almostFullRow);
+    await _buildClassic(tester, repo);
+
+    await tester.tap(find.byKey(const ValueKey('tray-select-0')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('board-tap-7')));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    await tester.tap(find.byKey(const ValueKey('tray-select-1')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('board-tap-63')));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(repo.saved, hasLength(1));
+    expect(repo.saved.single.board[63], isNull);
+
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('tray-select-1')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('board-tap-63')));
+    await tester.pumpAndSettle();
+    expect(repo.saved, hasLength(2));
+    expect(repo.saved.last.board[63], 1);
+  });
+
+  testWidgets('I004-R003 score and combo micro-animations preserve HUD text finders',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final board = List<int?>.filled(64, null);
+    for (var c = 0; c < 7; c++) {
+      board[c] = 1;
+    }
+    final almostFullRow = GameState(
+      board: board,
+      tray: [PieceCatalog.byId('single'), PieceCatalog.byId('single'), null],
+      score: 10,
+      bestScore: 50,
+      combo: 0,
+      rngState: 314159265,
+      turnId: 4,
+    );
+    final repo = _MemoryGameRepository(almostFullRow);
+    await _buildClassic(tester, repo);
+
+    await tester.tap(find.byKey(const ValueKey('tray-select-0')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('board-tap-7')));
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(find.text('SCORE 115'), findsOneWidget);
+    expect(find.text('COMBO × 1'), findsOneWidget);
+
+    await tester.pumpAndSettle();
+    expect(find.text('SCORE 115'), findsOneWidget);
+    expect(find.text('COMBO × 1'), findsOneWidget);
+  });
+
+  testWidgets('I005 sound mute toggle persists settings and suppresses audio feedback',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    final settingsRepo = _MemorySettingsRepository(const AppSettings());
+    final audio = _SpyAudioBackend();
+    final haptics = _SpyHapticBackend();
+    final feedback = GameFeedbackService(audio: audio, haptics: haptics);
+
+    await tester.pumpWidget(MaterialApp(
+      home: ClassicScreen(
+        repository: repo,
+        settingsRepository: settingsRepo,
+        feedbackService: feedback,
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('classic-sound-toggle')));
+    await tester.pumpAndSettle();
+    expect(settingsRepo.current.soundEnabled, isFalse);
+
+    await tester.tap(find.byKey(const ValueKey('tray-select-0')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('board-tap-63')));
+    await tester.pumpAndSettle();
+    expect(audio.events, isEmpty);
+    expect(haptics.events, [GameFeedbackEvent.place]);
+  });
+
+  testWidgets('I005 calmEffects enables zero-particle animation mode without OS flag',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final board = List<int?>.filled(64, null);
+    for (var c = 0; c < 7; c++) {
+      board[c] = 1;
+    }
+    final almostFullRow = GameState(
+      board: board,
+      tray: [PieceCatalog.byId('single'), null, null],
+      score: 0,
+      bestScore: 0,
+      combo: 0,
+      rngState: 77,
+      turnId: 1,
+    );
+    final repo = _MemoryGameRepository(almostFullRow);
+    final settingsRepo = _MemorySettingsRepository(
+      const AppSettings(calmEffects: true),
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      home: ClassicScreen(
+        repository: repo,
+        settingsRepository: settingsRepo,
+        feedbackService: GameFeedbackService(
+          audio: _SpyAudioBackend(),
+          haptics: _SpyHapticBackend(),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('tray-select-0')));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('board-tap-7')));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 20));
+    final canvas = tester.widget<CustomPaint>(
+        find.byKey(const ValueKey('plasma-board-canvas')));
+    final painter = canvas.painter! as NeonBoardPainter;
+    expect(painter.effect?.particles ?? const [], isEmpty);
+
+    await tester.pumpAndSettle();
+    expect(repo.saved, hasLength(1));
+  });
+
+  testWidgets('I005 pause dialog exposes sound, haptics, and calm effects toggles',
+      (tester) async {
+    _screen(tester, 320, 640);
+    final repo = _MemoryGameRepository(_fixture());
+    final settingsRepo = _MemorySettingsRepository(const AppSettings());
+    await tester.pumpWidget(MaterialApp(
+      home: ClassicScreen(
+        repository: repo,
+        settingsRepository: settingsRepo,
+        feedbackService: GameFeedbackService(
+          audio: _SpyAudioBackend(),
+          haptics: _SpyHapticBackend(),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Pause'));
+    await tester.pumpAndSettle();
+    expect(find.text('SOUND'), findsOneWidget);
+    expect(find.text('HAPTICS'), findsOneWidget);
+    expect(find.text('CALM EFFECTS'), findsOneWidget);
+
+    await tester.tap(find.text('HAPTICS'));
+    await tester.pumpAndSettle();
+    expect(settingsRepo.current.hapticsEnabled, isFalse);
+
+    await tester.tap(find.text('CONTINUE'));
+    await tester.pumpAndSettle();
+    expect(find.byType(DragTarget<int>), findsNWidgets(64));
+  });
+
+  testWidgets('I005-R003 delayed settings restore does not overwrite earlier user mute toggle',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    final delayedLoad = Completer<AppSettings>();
+    final settingsRepo = _DelayedSettingsRepository(delayedLoad.future);
+    final audio = _SpyAudioBackend();
+    final feedback = GameFeedbackService(
+      audio: audio,
+      haptics: _SpyHapticBackend(),
+    );
+
+    await tester.pumpWidget(MaterialApp(
+      home: ClassicScreen(
+        repository: repo,
+        settingsRepository: settingsRepo,
+        feedbackService: feedback,
+      ),
+    ));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('classic-sound-toggle')));
+    await tester.pump();
+    expect(feedback.settings.soundEnabled, isFalse);
+
+    delayedLoad.complete(const AppSettings(soundEnabled: true));
+    await tester.pumpAndSettle();
+    expect(feedback.settings.soundEnabled, isFalse);
+    expect(settingsRepo.lastSaved?.soundEnabled, isFalse);
+  });
+  testWidgets('I006 HomeScreen shows saved run summary and lets user start a fresh game',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    await tester.pumpWidget(BlockPlasmaApp(
+      repository: repo,
+      settingsRepository: _MemorySettingsRepository(const AppSettings()),
+      feedbackService: GameFeedbackService(
+        audio: _SpyAudioBackend(),
+        haptics: _SpyHapticBackend(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const ValueKey('home-continue-card')), findsOneWidget);
+    expect(find.text('PLAY'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-new-game-button')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('home-new-game-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-confirm-new-game')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('home-confirm-new-game')));
+    await tester.pumpAndSettle();
+    expect(find.text('SCORE 0'), findsOneWidget);
+    expect(find.text('BEST 100'), findsOneWidget);
+  });
+
+  testWidgets('I006 BlockPlasmaApp switching language to TR updates Home and Classic screens',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    final settingsRepo = _MemorySettingsRepository(const AppSettings());
+    await tester.pumpWidget(BlockPlasmaApp(
+      repository: repo,
+      settingsRepository: settingsRepo,
+      feedbackService: GameFeedbackService(
+        audio: _SpyAudioBackend(),
+        haptics: _SpyHapticBackend(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('home-settings-button')));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('lang-tr')));
+    await tester.pumpAndSettle();
+    expect(settingsRepo.current.localeCode, 'tr');
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('OYNA'), findsOneWidget);
+    expect(find.text('AYARLAR'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('home-play-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('SKOR 73'), findsOneWidget);
+    expect(find.text('EN İYİ 100'), findsOneWidget);
+  });
+
+  testWidgets('I006 HomeScreen responsive layout with active saved run on 320x640 2.0x text',
+      (tester) async {
+    _screen(tester, 320, 640);
+    final repo = _MemoryGameRepository(_fixture());
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+      child: BlockPlasmaApp(
+        repository: repo,
+        settingsRepository: _MemorySettingsRepository(const AppSettings()),
+        feedbackService: GameFeedbackService(
+          audio: _SpyAudioBackend(),
+          haptics: _SpyHapticBackend(),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('PLAY'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-settings-button')), findsOneWidget);
+  });
+
+  testWidgets('I006-R003 single settings save & early PLAY sync from BlockPlasmaApp',
+      (tester) async {
+    _screen(tester, 393, 873);
+    final repo = _MemoryGameRepository(_fixture());
+    final delayedLoad = Completer<AppSettings>();
+    final countingRepo = _DelayedSettingsRepository(delayedLoad.future);
+    await tester.pumpWidget(BlockPlasmaApp(
+      repository: repo,
+      settingsRepository: countingRepo,
+      feedbackService: GameFeedbackService(
+        audio: _SpyAudioBackend(),
+        haptics: _SpyHapticBackend(),
+      ),
+    ));
+    await tester.pump();
+    await tester.tap(find.byKey(const ValueKey('home-play-button')));
+    await tester.pumpAndSettle();
+    expect(find.text('SCORE 73'), findsOneWidget);
+
+    delayedLoad.complete(const AppSettings(localeCode: 'tr', soundEnabled: true));
+    await tester.pumpAndSettle();
+    expect(find.text('SKOR 73'), findsOneWidget);
+    expect(find.text('EN İYİ 100'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Duraklat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pause-language-toggle')));
+    await tester.pumpAndSettle();
+    expect(countingRepo.saveCalls, 1);
+
+    await tester.tap(find.text('CONTINUE'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('classic-sound-toggle')));
+    await tester.pumpAndSettle();
+    expect(countingRepo.saveCalls, 2);
+  });
+
+  testWidgets('I006-R003 Home HOW TO PLAY dialog renders close action cleanly',
+      (tester) async {
+    _screen(tester, 393, 873);
+    await tester.pumpWidget(const MaterialApp(home: HomeScreen()));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byKey(const ValueKey('home-how-to-play-button')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-how-to-play-close')), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('home-how-to-play-close')));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('home-how-to-play-close')), findsNothing);
+  });
+
+  testWidgets('I006-R003 TR Confirm Restart dialog scrollable without overflow at 320x640 2.0x',
+      (tester) async {
+    _screen(tester, 320, 640);
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+      child: MaterialApp(
+        home: ClassicScreen(
+          repository: _MemoryGameRepository(_fixture()),
+          initialSettings: const AppSettings(localeCode: 'tr'),
+          feedbackService: GameFeedbackService(
+            audio: _SpyAudioBackend(),
+            haptics: _SpyHapticBackend(),
+          ),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    await tester.tap(find.byTooltip('Duraklat'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+
+    final restartBtn = find.text('YENİDEN BAŞLAT');
+    await tester.ensureVisible(restartBtn);
+    await tester.tap(restartBtn);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('YENİDEN BAŞLATILSIN MI?'), findsOneWidget);
+
+    await tester.tap(find.text('İPTAL'));
+    await tester.pumpAndSettle();
+    expect(find.text('SKOR 73'), findsOneWidget);
+  });
+
+  testWidgets('I006-R003 TR Home saved run at 320x640 2.0x and reactive storageNotice',
+      (tester) async {
+    _screen(tester, 320, 640);
+    await tester.pumpWidget(MediaQuery(
+      data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
+      child: BlockPlasmaApp(
+        repository: _StatusGameRepository(LoadStatus.recovered, _fixture()),
+        settingsRepository: _MemorySettingsRepository(const AppSettings(localeCode: 'tr')),
+        feedbackService: GameFeedbackService(
+          audio: _SpyAudioBackend(),
+          haptics: _SpyHapticBackend(),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('home-continue-card')), findsOneWidget);
+    expect(find.text('OYNA'), findsOneWidget);
+    expect(find.text('YENİ OYUN'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('home-play-button')));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Önceki oyun yedekten kurtarıldı'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Duraklat'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const ValueKey('pause-language-toggle')));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('CONTINUE'));
+    await tester.pumpAndSettle();
+    expect(find.text('Previous game recovered from backup'), findsOneWidget);
+  });
+}
+
+class _StatusGameRepository implements GameRepository {
+  _StatusGameRepository(this.status, this.initial);
+  final LoadStatus status;
+  final GameState initial;
+  @override
+  Future<LoadResult> load() async => LoadResult(status, initial);
+  @override
+  Future<void> save(GameState snapshot) async {}
+  @override
+  Future<void> clear() async {}
+}
+
+
+class _MemorySettingsRepository implements SettingsRepository {
+  _MemorySettingsRepository(this.current);
+  AppSettings current;
+
+  @override
+  Future<AppSettings> load() async => current;
+
+  @override
+  Future<void> save(AppSettings settings) async {
+    current = settings;
+  }
+
+  @override
+  Future<void> clear() async {
+    current = const AppSettings();
+  }
+}
+
+class _DelayedSettingsRepository implements SettingsRepository {
+  _DelayedSettingsRepository(this.futureLoad);
+  final Future<AppSettings> futureLoad;
+  AppSettings? lastSaved;
+  int saveCalls = 0;
+
+  @override
+  Future<AppSettings> load() => futureLoad;
+
+  @override
+  Future<void> save(AppSettings settings) async {
+    saveCalls++;
+    lastSaved = settings;
+  }
+
+  @override
+  Future<void> clear() async {}
+}
+
+class _SpyAudioBackend implements AudioOutputBackend {
+  final events = <(GameFeedbackEvent, int)>[];
+
+  @override
+  Future<void> playTone(GameFeedbackEvent event, {int combo = 0}) async {
+    events.add((event, combo));
+  }
+}
+
+class _SpyHapticBackend implements HapticOutputBackend {
+  final events = <GameFeedbackEvent>[];
+
+  @override
+  Future<void> trigger(GameFeedbackEvent event) async {
+    events.add(event);
+  }
 }

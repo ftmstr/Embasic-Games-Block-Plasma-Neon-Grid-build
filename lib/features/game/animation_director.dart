@@ -1,0 +1,218 @@
+import 'dart:math' as math;
+
+import 'package:flutter/material.dart';
+
+import '../../design/tokens.dart';
+import '../../domain/game_engine.dart';
+
+/// Immutable transient particle coordinates normalized in 8x8 cell units.
+class PlasmaParticle {
+  const PlasmaParticle({
+    required this.originRow,
+    required this.originCol,
+    required this.vx,
+    required this.vy,
+    required this.radius,
+    required this.color,
+  });
+
+  final double originRow;
+  final double originCol;
+  final double vx;
+  final double vy;
+  final double radius;
+  final Color color;
+}
+
+/// Read-only visual effect snapshot consumed by [NeonBoardPainter].
+class BoardEffectState {
+  const BoardEffectState({
+    this.placedCells = const [],
+    this.clearedCells = const [],
+    this.clearedRows = const [],
+    this.clearedColumns = const [],
+    this.effectColor = PlasmaColors.cyan,
+    this.progress = 0.0,
+    this.reduceMotion = false,
+    this.isLineClear = false,
+    this.particles = const [],
+  });
+
+  static const idle = BoardEffectState();
+
+  final List<int> placedCells;
+  final List<int> clearedCells;
+  final List<int> clearedRows;
+  final List<int> clearedColumns;
+  final Color effectColor;
+  final double progress;
+  final bool reduceMotion;
+  final bool isLineClear;
+  final List<PlasmaParticle> particles;
+
+  bool get isIdle =>
+      placedCells.isEmpty && clearedCells.isEmpty && particles.isEmpty;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is BoardEffectState &&
+          other.progress == progress &&
+          other.isLineClear == isLineClear &&
+          other.reduceMotion == reduceMotion &&
+          other.effectColor == effectColor &&
+          identical(other.placedCells, placedCells) &&
+          identical(other.clearedCells, clearedCells) &&
+          identical(other.clearedRows, clearedRows) &&
+          identical(other.clearedColumns, clearedColumns) &&
+          identical(other.particles, particles);
+
+  @override
+  int get hashCode => Object.hash(
+        progress,
+        isLineClear,
+        reduceMotion,
+        effectColor,
+        identityHashCode(placedCells),
+        identityHashCode(clearedCells),
+        identityHashCode(clearedRows),
+        identityHashCode(clearedColumns),
+        identityHashCode(particles),
+      );
+}
+
+/// Coordinates bounded placement snap (110ms) and plasma line-clear (330ms)
+/// animations via one controller and a capped particle pool (<= 64).
+class BoardAnimationDirector extends ChangeNotifier {
+  BoardAnimationDirector({required TickerProvider vsync})
+      : _controller = AnimationController(vsync: vsync) {
+    _controller.addListener(_onTick);
+    _controller.addStatusListener(_onStatus);
+  }
+
+  static const int maxParticles = 64;
+  static const Duration placeSnapDuration = Duration(milliseconds: 110);
+  static const Duration lineClearDuration = Duration(milliseconds: 330);
+  static const Duration reduceMotionPlaceDuration = Duration(milliseconds: 70);
+  static const Duration reduceMotionClearDuration = Duration(milliseconds: 90);
+
+  final AnimationController _controller;
+  bool _disposed = false;
+  List<int> _placedCells = const [];
+  List<int> _clearedCells = const [];
+  List<int> _clearedRows = const [];
+  List<int> _clearedColumns = const [];
+  Color _effectColor = PlasmaColors.cyan;
+  bool _reduceMotion = false;
+  bool _isLineClear = false;
+  final List<PlasmaParticle> _particleBuffer = <PlasmaParticle>[];
+  List<PlasmaParticle> _frozenParticles = const [];
+  BoardEffectState _effect = BoardEffectState.idle;
+
+  BoardEffectState get effect => _effect;
+  bool get isAnimating => !_disposed && _controller.isAnimating;
+
+  void trigger(MoveResult result, {required bool reduceMotion}) {
+    if (_disposed || !result.accepted) return;
+    _controller.stop();
+    _placedCells = result.placedCellIndices;
+    _clearedCells = result.clearedCellIndices;
+    _clearedRows = result.clearedRowIndices;
+    _clearedColumns = result.clearedColumnIndices;
+    _effectColor = result.placedColorIndex > 0
+        ? PlasmaColors.block(result.placedColorIndex)
+        : PlasmaColors.cyan;
+    _reduceMotion = reduceMotion;
+    _isLineClear = _clearedCells.isNotEmpty;
+
+    _populateParticles();
+
+    final duration = _isLineClear
+        ? (reduceMotion ? reduceMotionClearDuration : lineClearDuration)
+        : (reduceMotion ? reduceMotionPlaceDuration : placeSnapDuration);
+    _controller.duration = duration;
+    _syncEffect(0.0);
+    _controller.forward(from: 0.0);
+  }
+
+  void _populateParticles() {
+    _particleBuffer.clear();
+    if (_reduceMotion || _clearedCells.isEmpty) {
+      _frozenParticles = const [];
+      return;
+    }
+
+    final perCell = math.max(1, math.min(4, maxParticles ~/ _clearedCells.length));
+    for (var i = 0; i < _clearedCells.length && _particleBuffer.length < maxParticles; i++) {
+      final index = _clearedCells[i];
+      final row = (index ~/ 8) + 0.5;
+      final col = (index % 8) + 0.5;
+      for (var p = 0; p < perCell && _particleBuffer.length < maxParticles; p++) {
+        final angle = ((i * 3 + p * 2) % 8) * (math.pi / 4);
+        final speed = 0.65 + (p % 2) * 0.45;
+        _particleBuffer.add(PlasmaParticle(
+          originRow: row,
+          originCol: col,
+          vx: math.cos(angle) * speed,
+          vy: math.sin(angle) * speed,
+          radius: 1.8 + (p % 2) * 0.9,
+          color: p.isEven ? _effectColor : PlasmaColors.text,
+        ));
+      }
+    }
+    _frozenParticles = List<PlasmaParticle>.unmodifiable(_particleBuffer);
+  }
+
+  void _onTick() {
+    if (_disposed) return;
+    _syncEffect(_controller.value);
+    notifyListeners();
+  }
+
+  void _onStatus(AnimationStatus status) {
+    if (_disposed) return;
+    if (status == AnimationStatus.completed || status == AnimationStatus.dismissed) {
+      cancel();
+    }
+  }
+
+  void _syncEffect(double progress) {
+    _effect = BoardEffectState(
+      placedCells: _placedCells,
+      clearedCells: _clearedCells,
+      clearedRows: _clearedRows,
+      clearedColumns: _clearedColumns,
+      effectColor: _effectColor,
+      progress: progress.clamp(0.0, 1.0),
+      reduceMotion: _reduceMotion,
+      isLineClear: _isLineClear,
+      particles: _frozenParticles,
+    );
+  }
+
+  void cancel() {
+    if (_disposed) return;
+    _controller.stop();
+    _placedCells = const [];
+    _clearedCells = const [];
+    _clearedRows = const [];
+    _clearedColumns = const [];
+    _particleBuffer.clear();
+    _frozenParticles = const [];
+    _isLineClear = false;
+    _effect = BoardEffectState.idle;
+    notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    _controller.removeListener(_onTick);
+    _controller.removeStatusListener(_onStatus);
+    _controller.dispose();
+    _particleBuffer.clear();
+    _frozenParticles = const [];
+    super.dispose();
+  }
+}

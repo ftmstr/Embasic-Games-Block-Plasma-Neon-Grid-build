@@ -148,5 +148,19 @@ void main() {
       expect(result.accepted, isTrue);
       expect(result.state.gameOver, isTrue);
     });
+    test('21 — MoveResult records exact placed and union-cleared indices', () {
+      final b = List<int?>.filled(64, null);
+      for (var n = 1; n < 8; n++) {
+        b[n] = 1;
+        b[n * 8] = 2;
+      }
+      final r = put(fixture(board: b));
+      expect(r.placedCellIndices, [0]);
+      expect(r.clearedRowIndices, [0]);
+      expect(r.clearedColumnIndices, [0]);
+      expect(r.clearedCellIndices, hasLength(15));
+      expect(r.clearedCellIndices.toSet(), hasLength(15));
+      expect(r.placedColorIndex, PieceCatalog.colorIndexForPiece(PieceCatalog.byId('single')));
+    });
   });
 }

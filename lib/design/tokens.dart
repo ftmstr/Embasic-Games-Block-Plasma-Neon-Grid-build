@@ -5,7 +5,7 @@ abstract final class PlasmaColors {
   static const backgroundSoft = Color(0xFF0F1C34);
   static const board = Color(0xFF13223E);
   static const empty = Color(0xFF203454);
-  static const gridStroke = Color(0xFF2A446B);
+  static const gridStroke = Color(0xFF5A82B8);
   static const text = Color(0xFFF6FAFF);
   static const secondary = Color(0xFF9CBCD9);
   static const cyan = Color(0xFF2DE2E6);
