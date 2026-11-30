@@ -520,16 +520,13 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final gameRepo = _MemoryGameRepository(_gameOverNextMoveState());
     final statsRepo = _MemoryStatsRepository(const PlayerStats());
-    await tester.pumpWidget(MediaQuery(
-      data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
-      child: BlockPlasmaApp(
-        repository: gameRepo,
-        settingsRepository: _MemorySettingsRepository(const AppSettings(localeCode: 'tr')),
-        statsRepository: statsRepo,
-        feedbackService: GameFeedbackService(
-          audio: _NoopAudioBackend(),
-          haptics: _NoopHapticBackend(),
-        ),
+    await tester.pumpWidget(BlockPlasmaApp(
+      repository: gameRepo,
+      settingsRepository: _MemorySettingsRepository(const AppSettings(localeCode: 'tr')),
+      statsRepository: statsRepo,
+      feedbackService: GameFeedbackService(
+        audio: _NoopAudioBackend(),
+        haptics: _NoopHapticBackend(),
       ),
     ));
     await tester.pumpAndSettle();

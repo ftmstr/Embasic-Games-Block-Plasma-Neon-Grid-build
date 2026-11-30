@@ -885,15 +885,12 @@ void main() {
     addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
     final repo = _RecordingRecoveryRepository(_fixture());
     final original = repo.initial.toJson();
-    await tester.pumpWidget(MediaQuery(
-      data: const MediaQueryData(textScaler: TextScaler.linear(2.0)),
-      child: BlockPlasmaApp(
-        repository: repo,
-        settingsRepository: _MemorySettingsRepository(const AppSettings(localeCode: 'tr')),
-        feedbackService: GameFeedbackService(
-          audio: _SpyAudioBackend(),
-          haptics: _SpyHapticBackend(),
-        ),
+    await tester.pumpWidget(BlockPlasmaApp(
+      repository: repo,
+      settingsRepository: _MemorySettingsRepository(const AppSettings(localeCode: 'tr')),
+      feedbackService: GameFeedbackService(
+        audio: _SpyAudioBackend(),
+        haptics: _SpyHapticBackend(),
       ),
     ));
     await tester.pumpAndSettle();
