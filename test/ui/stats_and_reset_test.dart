@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../support/startup_fixtures.dart';
+
 import 'package:block_plasma_neon_grid/data/app_settings.dart';
 import 'package:block_plasma_neon_grid/data/game_repository.dart';
 import 'package:block_plasma_neon_grid/data/player_stats.dart';
@@ -110,6 +112,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: ClassicScreen(
         repository: gameRepo,
+        settingsRepository: StartupSettingsFixture(),
         statsRepository: statsRepo,
         feedbackService: GameFeedbackService(
           audio: _NoopAudioBackend(),
@@ -135,6 +138,7 @@ void main() {
     await tester.pumpWidget(MaterialApp(
       home: ClassicScreen(
         repository: endRepo,
+        settingsRepository: StartupSettingsFixture(),
         statsRepository: endStatsRepo,
         feedbackService: GameFeedbackService(
           audio: _NoopAudioBackend(),

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'support/startup_fixtures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:block_plasma_neon_grid/main.dart';
@@ -36,7 +37,9 @@ void main() {
       trayIndex: 0, row: 0, col: 0, expectedTurnId: prior.turnId,
     )).state;
     final fake = _FakeRepository(LoadResult(LoadStatus.loaded, next));
-    await tester.pumpWidget(MaterialApp(home: ClassicScreen(repository: fake)));
+    await tester.pumpWidget(MaterialApp(home: ClassicScreen(repository: fake,
+        settingsRepository: StartupSettingsFixture(),
+        statsRepository: StartupStatsFixture())));
     await tester.pumpAndSettle();
     expect(find.text('SCORE ${next.score}'), findsOneWidget);
     expect(find.byType(DragTarget<int>), findsNWidgets(64));
@@ -45,7 +48,9 @@ void main() {
   testWidgets('Unsupported schema requires explicit start-new-game action',
       (tester) async {
     final fake = _FakeRepository(const LoadResult(LoadStatus.unsupportedVersion));
-    await tester.pumpWidget(MaterialApp(home: ClassicScreen(repository: fake)));
+    await tester.pumpWidget(MaterialApp(home: ClassicScreen(repository: fake,
+        settingsRepository: StartupSettingsFixture(),
+        statsRepository: StartupStatsFixture())));
     await tester.pumpAndSettle();
     expect(find.text('START NEW GAME'), findsOneWidget);
     expect(fake.saved, isEmpty);
@@ -60,7 +65,9 @@ void main() {
       (tester) async {
     final fake = _FakeRepository(const LoadResult(LoadStatus.unsupportedVersion))
       ..failClear = true;
-    await tester.pumpWidget(MaterialApp(home: ClassicScreen(repository: fake)));
+    await tester.pumpWidget(MaterialApp(home: ClassicScreen(repository: fake,
+        settingsRepository: StartupSettingsFixture(),
+        statsRepository: StartupStatsFixture())));
     await tester.pumpAndSettle();
     await tester.tap(find.text('START NEW GAME'));
     await tester.pumpAndSettle();
@@ -76,7 +83,9 @@ void main() {
       trayIndex: 0, row: 0, col: 0, expectedTurnId: before.turnId,
     )).state;
     final fake = _FakeRepository(LoadResult(LoadStatus.loaded, saved));
-    await tester.pumpWidget(MaterialApp(home: ClassicScreen(repository: fake)));
+    await tester.pumpWidget(MaterialApp(home: ClassicScreen(repository: fake,
+        settingsRepository: StartupSettingsFixture(),
+        statsRepository: StartupStatsFixture())));
     await tester.pumpAndSettle();
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
     await tester.pump();
@@ -102,7 +111,9 @@ void main() {
     );
     final fake = _FakeRepository(LoadResult(LoadStatus.loaded, before));
     await tester.pumpWidget(MaterialApp(
-        home: ClassicScreen(repository: fake)));
+        home: ClassicScreen(repository: fake,
+        settingsRepository: StartupSettingsFixture(),
+        statsRepository: StartupStatsFixture())));
     await tester.pumpAndSettle();
 
     final origin = find.byType(LongPressDraggable<int>).first;

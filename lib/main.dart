@@ -875,22 +875,31 @@ class _ClassicScreenState extends State<ClassicScreen>
     PlayerStats loadedStats =
         widget.statsListenable?.value ?? widget.initialStats ?? const PlayerStats();
     LoadResult result;
-    try {
-      repository = widget.repository ?? await AppGameStorage.open();
-      if (standaloneSettings) {
+    // Optional storage failures must not invalidate an independent game save.
+    if (standaloneSettings) {
+      try {
         settingsRepository =
             widget.settingsRepository ?? await AppGameStorage.openSettings();
         if (widget.initialSettings == null && settingsRepository != null) {
           loadedSettings = await settingsRepository.load();
         }
+      } catch (_) {
+        // Retain the initial/default settings; never discard the game snapshot.
       }
-      if (standaloneStats) {
+    }
+    if (standaloneStats) {
+      try {
         statsRepository =
             widget.statsRepository ?? await AppGameStorage.openStats();
         if (widget.initialStats == null && statsRepository != null) {
           loadedStats = await statsRepository.load();
         }
+      } catch (_) {
+        // Retain the initial/default stats independently of game restoration.
       }
+    }
+    try {
+      repository = widget.repository ?? await AppGameStorage.open();
       result = repository == null
           ? const LoadResult(LoadStatus.unavailable)
           : await repository.load();

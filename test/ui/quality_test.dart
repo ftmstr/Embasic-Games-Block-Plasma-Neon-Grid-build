@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import '../support/startup_fixtures.dart';
+
 import 'package:block_plasma_neon_grid/data/app_settings.dart';
 import 'package:block_plasma_neon_grid/data/game_repository.dart';
 import 'package:block_plasma_neon_grid/design/neon_board_painter.dart';
@@ -49,7 +51,9 @@ Future<void> _buildClassic(WidgetTester tester,
     _MemoryGameRepository repository, {double scale = 1}) async {
   await tester.pumpWidget(MediaQuery(
     data: MediaQueryData(textScaler: TextScaler.linear(scale)),
-    child: MaterialApp(home: ClassicScreen(repository: repository)),
+    child: MaterialApp(home: ClassicScreen(repository: repository,
+      settingsRepository: StartupSettingsFixture(),
+      statsRepository: StartupStatsFixture())),
   ));
   await tester.pumpAndSettle();
 }
@@ -139,7 +143,9 @@ void main() {
       (tester) async {
     _screen(tester, 320, 640);
     final repo = _MemoryGameRepository(_fixture(over: true));
-    await tester.pumpWidget(MaterialApp(home: HomeScreen(repository: repo)));
+    await tester.pumpWidget(MaterialApp(home: HomeScreen(repository: repo,
+      settingsRepository: StartupSettingsFixture(),
+      statsRepository: StartupStatsFixture())));
     await tester.tap(find.text('PLAY'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
@@ -449,7 +455,9 @@ void main() {
     final repo = _MemoryGameRepository(almostFullRow);
     await tester.pumpWidget(MediaQuery(
       data: const MediaQueryData(disableAnimations: true),
-      child: MaterialApp(home: ClassicScreen(repository: repo)),
+      child: MaterialApp(home: ClassicScreen(repository: repo,
+        settingsRepository: StartupSettingsFixture(),
+        statsRepository: StartupStatsFixture())),
     ));
     await tester.pumpAndSettle();
 
@@ -551,6 +559,7 @@ void main() {
       home: ClassicScreen(
         repository: repo,
         settingsRepository: settingsRepo,
+        statsRepository: StartupStatsFixture(),
         feedbackService: feedback,
       ),
     ));
@@ -593,6 +602,7 @@ void main() {
       home: ClassicScreen(
         repository: repo,
         settingsRepository: settingsRepo,
+        statsRepository: StartupStatsFixture(),
         feedbackService: GameFeedbackService(
           audio: _SpyAudioBackend(),
           haptics: _SpyHapticBackend(),
@@ -624,6 +634,7 @@ void main() {
       home: ClassicScreen(
         repository: repo,
         settingsRepository: settingsRepo,
+        statsRepository: StartupStatsFixture(),
         feedbackService: GameFeedbackService(
           audio: _SpyAudioBackend(),
           haptics: _SpyHapticBackend(),
@@ -663,6 +674,7 @@ void main() {
       home: ClassicScreen(
         repository: repo,
         settingsRepository: settingsRepo,
+        statsRepository: StartupStatsFixture(),
         feedbackService: feedback,
       ),
     ));
@@ -819,6 +831,8 @@ void main() {
         home: ClassicScreen(
           repository: _MemoryGameRepository(_fixture()),
           initialSettings: const AppSettings(localeCode: 'tr'),
+          settingsRepository: StartupSettingsFixture(),
+          statsRepository: StartupStatsFixture(),
           feedbackService: GameFeedbackService(
             audio: _SpyAudioBackend(),
             haptics: _SpyHapticBackend(),
