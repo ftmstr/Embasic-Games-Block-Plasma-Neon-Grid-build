@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 abstract final class PlasmaColors {
   static const background = Color(0xFF070D1B);
   static const backgroundSoft = Color(0xFF0F1C34);
+  static const surface = backgroundSoft;
   static const board = Color(0xFF13223E);
   static const empty = Color(0xFF203454);
   static const gridStroke = Color(0xFF5A82B8);
