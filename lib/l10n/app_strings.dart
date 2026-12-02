@@ -160,6 +160,9 @@ class AppStrings {
   final String unsupportedNotice;
   final String unavailableNotice;
   final String saveFailedNotice;
+  String get newGameSaveFailedNotice => localeCode == 'tr'
+      ? 'Yeni oyun başlatılamadı. Tekrar deneyin.'
+      : 'Could not start a new game. Try again.';
   final String clearFailedNotice;
   final String corruptFallbackTitle;
   final String errorOverlap;

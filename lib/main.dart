@@ -274,6 +274,8 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   GameRepository? _resolvedRepository;
   GameState? _savedRun;
+  bool _freshStartBusy = false;
+  bool _freshStartFailed = false;
   PlayerStats _standaloneStats = const PlayerStats();
 
   @override
@@ -328,11 +330,12 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  Future<void> _openClassic() async {
+  Future<void> _openClassic({GameRepository? committedRepository}) async {
+    if (_freshStartBusy && committedRepository == null) return;
     await Navigator.of(context).push(
       MaterialPageRoute<void>(
         builder: (_) => ClassicScreen(
-          repository: widget.repository,
+          repository: committedRepository ?? widget.repository,
           settingsRepository: widget.settingsRepository,
           statsRepository: widget.statsRepository,
           feedbackService: widget.feedbackService,
@@ -367,30 +370,37 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _startFreshFromHome(AppStrings strings) async {
-    final currentBest = _savedRun?.bestScore ?? 0;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        scrollable: true,
-        title: Text(strings.confirmNewGameTitle),
-        content: Text(strings.confirmNewGameBody),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: Text(strings.cancelLabel),
-          ),
-          FilledButton(
-            key: const ValueKey('home-confirm-new-game'),
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(strings.newGameCta),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true || !mounted) return;
+    if (_freshStartBusy || _savedRun == null) return;
+    final currentBest = _savedRun!.bestScore;
+    setState(() => _freshStartBusy = true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          scrollable: true,
+          title: Text(strings.confirmNewGameTitle),
+          content: Text(strings.confirmNewGameBody),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: Text(strings.cancelLabel),
+            ),
+            FilledButton(
+              key: const ValueKey('home-confirm-new-game'),
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: Text(strings.newGameCta),
+            ),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
 
-    final repo = widget.repository ?? _resolvedRepository;
-    if (repo != null) {
+      setState(() => _freshStartFailed = false);
+      final repo = widget.repository ?? _resolvedRepository;
+      if (repo == null) {
+        setState(() => _freshStartFailed = true);
+        return;
+      }
       final fresh = GameEngine.newGame(
         seed: DateTime.now().microsecondsSinceEpoch,
         bestScore: currentBest,
@@ -398,11 +408,17 @@ class _HomeScreenState extends State<HomeScreen> {
       try {
         await repo.save(fresh);
       } catch (_) {
-        // Proceed even if persistence reports an error; ClassicScreen handles notice.
+        // Never open Classic after a failed replacement save. Keep the
+        // existing summary and allow a deliberate retry or ordinary PLAY.
+        if (mounted) setState(() => _freshStartFailed = true);
+        return;
       }
+      if (!mounted) return;
+      // Load from the same repository that acknowledged the fresh save.
+      await _openClassic(committedRepository: repo);
+    } finally {
+      if (mounted) setState(() => _freshStartBusy = false);
     }
-    if (!mounted) return;
-    await _openClassic();
   }
 
   Future<void> _openSettings() async {
@@ -438,13 +454,13 @@ class _HomeScreenState extends State<HomeScreen> {
             key: const ValueKey('home-stats-button'),
             tooltip: strings.statsTitle,
             icon: const Icon(Icons.bar_chart_rounded),
-            onPressed: _openStats,
+            onPressed: _freshStartBusy ? null : _openStats,
           ),
           IconButton(
             key: const ValueKey('home-settings-button'),
             tooltip: strings.settingsTitle,
             icon: const Icon(Icons.settings_outlined),
-            onPressed: _openSettings,
+            onPressed: _freshStartBusy ? null : _openSettings,
           ),
         ],
       ),
@@ -516,12 +532,24 @@ class _HomeScreenState extends State<HomeScreen> {
                     ),
                     const SizedBox(height: 14),
                   ],
+                  if (_freshStartFailed) ...[
+                    Semantics(
+                      liveRegion: true,
+                      child: Text(
+                        strings.newGameSaveFailedNotice,
+                        key: const ValueKey('home-new-game-save-error'),
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(color: PlasmaColors.warning),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   FilledButton.icon(
                     key: const ValueKey('home-play-button'),
                     style: FilledButton.styleFrom(
                       minimumSize: const Size(160, 48),
                     ),
-                    onPressed: _openClassic,
+                    onPressed: _freshStartBusy ? null : _openClassic,
                     icon: const Icon(Icons.play_arrow),
                     label: Text(strings.playCta),
                   ),
@@ -532,7 +560,9 @@ class _HomeScreenState extends State<HomeScreen> {
                       style: OutlinedButton.styleFrom(
                         minimumSize: const Size(160, 48),
                       ),
-                      onPressed: () => _startFreshFromHome(strings),
+                      onPressed: _freshStartBusy
+                          ? null
+                          : () => _startFreshFromHome(strings),
                       child: Text(strings.newGameCta),
                     ),
                   ],
@@ -569,7 +599,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         style: TextButton.styleFrom(
                           minimumSize: const Size(100, 48),
                         ),
-                        onPressed: _openStats,
+                        onPressed: _freshStartBusy ? null : _openStats,
                         child: Text(strings.statsCta),
                       ),
                       TextButton(
@@ -577,7 +607,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         style: TextButton.styleFrom(
                           minimumSize: const Size(120, 48),
                         ),
-                        onPressed: _openSettings,
+                        onPressed: _freshStartBusy ? null : _openSettings,
                         child: Text(strings.settingsCta),
                       ),
                     ],
