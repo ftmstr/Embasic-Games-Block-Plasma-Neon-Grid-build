@@ -797,6 +797,10 @@ class _ClassicScreenState extends State<ClassicScreen>
   int _dragUpdateCount = 0;
   int _scorePulseCounter = 0;
   _StorageNoticeKind? _storageNoticeKind;
+  MoveResult? _pendingMove;
+  bool _moveSaveInFlight = false;
+  bool _pendingReduceMotion = false;
+  bool get _moveSaveBlocked => _pendingMove != null;
 
   String? _resolveStorageNotice(AppStrings strings) => switch (_storageNoticeKind) {
         _StorageNoticeKind.recovered => strings.recoveredNotice,
@@ -830,7 +834,7 @@ class _ClassicScreenState extends State<ClassicScreen>
   }
 
   void _placeFromGlobal(int slot, Offset finger, int? startTurn) {
-    if (_loading || _needsReset || state.gameOver ||
+    if (_loading || _needsReset || state.gameOver || _moveSaveBlocked ||
         _animationDirector.isAnimating ||
         startTurn == null || startTurn != state.turnId) return;
     final cell = _cellFromGlobal(finger);
@@ -1021,7 +1025,7 @@ class _ClassicScreenState extends State<ClassicScreen>
 
   void _saveCommittedSnapshot() {
     final repository = _repository;
-    if (repository == null || _needsReset) return;
+    if (repository == null || _needsReset || _moveSaveBlocked) return;
     unawaited(repository.save(state).catchError((Object _) {
       if (!mounted) return;
       setState(() {
@@ -1078,6 +1082,7 @@ class _ClassicScreenState extends State<ClassicScreen>
   }
 
   void place(int slot, int row, int col, {int? expectedTurnId}) {
+    if (_loading || _needsReset || _moveSaveBlocked) return;
     if (_animationDirector.isAnimating) {
       _traceGesture('animating-suppressed slot=$slot');
       return;
@@ -1093,34 +1098,21 @@ class _ClassicScreenState extends State<ClassicScreen>
       final reduceMotion =
           (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
           _settings.calmEffects;
-      var nextStats = _stats.recordMove(
-        placedCells: result.placedCellIndices.length,
-        clearedLines: result.clearedRows + result.clearedColumns,
-        combo: result.state.combo,
-        score: result.state.score,
-      );
-      if (result.state.gameOver && !_gameOverRecordedForRun) {
-        _gameOverRecordedForRun = true;
-        nextStats = nextStats.recordGameOver(score: result.state.score);
+      if (_repository == null) {
+        // Preserve the existing unavailable-storage play policy.
+        _publishAcceptedMove(result, reduceMotion: reduceMotion);
+        return;
       }
-      final newlyUnlocked = nextStats.newlyUnlockedSince(_stats);
+      // Stage the immutable candidate before any asynchronous work.
       setState(() {
-        state = result.state;
-        _stats = nextStats;
-        if (newlyUnlocked.isNotEmpty) {
-          _runUnlockedBadges = <String>{
-            ..._runUnlockedBadges,
-            ...newlyUnlocked,
-          }.toList(growable: false);
-        }
-        _scorePulseCounter++;
+        _pendingMove = result;
+        _pendingReduceMotion = reduceMotion;
         _selectedSlot = null;
         _hoveredCell = null;
+        _trayTouches.clear();
+        _clearDragState();
       });
-      _persistStats(nextStats);
-      _animationDirector.trigger(result, reduceMotion: reduceMotion);
-      unawaited(_feedback.notifyMove(result));
-      _saveCommittedSnapshot();
+      unawaited(_commitPendingMove());
     } else {
       unawaited(_feedback.notifyMove(result));
       final strings = AppStrings.of(_settings.localeCode);
@@ -1142,6 +1134,74 @@ class _ClassicScreenState extends State<ClassicScreen>
     }
   }
 
+  Future<void> _commitPendingMove() async {
+    final result = _pendingMove;
+    final repository = _repository;
+    if (result == null || repository == null || _moveSaveInFlight) return;
+    setState(() => _moveSaveInFlight = true);
+    try {
+      // Covers synchronous throws and failed Futures.
+      await repository.save(result.state);
+    } catch (_) {
+      if (!mounted || !identical(_pendingMove, result)) return;
+      // A partial/ambiguous filesystem commit is a separate recovery risk.
+      setState(() => _moveSaveInFlight = false);
+      return;
+    }
+    if (!mounted || !identical(_pendingMove, result)) return;
+    _publishAcceptedMove(result, reduceMotion: _pendingReduceMotion);
+  }
+
+  void _cancelFailedMove() {
+    if (_moveSaveInFlight || _pendingMove == null) return;
+    setState(() {
+      _pendingMove = null;
+      _selectedSlot = null;
+      _hoveredCell = null;
+      _trayTouches.clear();
+      _clearDragState();
+    });
+  }
+
+  void _publishAcceptedMove(MoveResult result, {required bool reduceMotion}) {
+    // Use the latest stats, including any root load completed during save.
+    var nextStats = _stats.recordMove(
+      placedCells: result.placedCellIndices.length,
+      clearedLines: result.clearedRows + result.clearedColumns,
+      combo: result.state.combo,
+      score: result.state.score,
+    );
+    final recordEnd = result.state.gameOver && !_gameOverRecordedForRun;
+    if (recordEnd) {
+      nextStats = nextStats.recordGameOver(score: result.state.score);
+    }
+    final newlyUnlocked = nextStats.newlyUnlockedSince(_stats);
+    setState(() {
+      _pendingMove = null;
+      _moveSaveInFlight = false;
+      state = result.state;
+      _stats = nextStats;
+      if (recordEnd) _gameOverRecordedForRun = true;
+      if (newlyUnlocked.isNotEmpty) {
+        _runUnlockedBadges = <String>{
+          ..._runUnlockedBadges,
+          ...newlyUnlocked,
+        }.toList(growable: false);
+      }
+      _scorePulseCounter++;
+      _selectedSlot = null;
+      _hoveredCell = null;
+    });
+    // Independent stats failure cannot undo a committed game or retry it.
+    try {
+      _persistStats(nextStats);
+    } catch (_) {
+      if (kDebugMode) debugPrint('BP-NG-STATS save dispatch failed');
+    }
+    _animationDirector.trigger(result, reduceMotion: reduceMotion);
+    unawaited(_feedback.notifyMove(result));
+  }
+
   void _finishDrag(int slot, DraggableDetails details) {
     final finger = _lastDragFinger;
     final turn = _activeDragTurn;
@@ -1159,6 +1219,7 @@ class _ClassicScreenState extends State<ClassicScreen>
   }
 
   void restart() {
+    if (_moveSaveBlocked) return;
     _animationDirector.cancel();
     setState(() {
       state = GameEngine.newGame(
@@ -1174,7 +1235,7 @@ class _ClassicScreenState extends State<ClassicScreen>
   }
 
   Future<void> _showPause() async {
-    if (_pauseOpen) return;
+    if (_pauseOpen || _moveSaveBlocked) return;
     _pauseOpen = true;
     _saveCommittedSnapshot();
     try {
@@ -1284,7 +1345,9 @@ class _ClassicScreenState extends State<ClassicScreen>
   @override
   Widget build(BuildContext context) {
     final strings = AppStrings.of(_settings.localeCode);
-    return Scaffold(
+    return PopScope(
+      canPop: !_moveSaveInFlight,
+      child: Scaffold(
       appBar: AppBar(
         title: Text(strings.classicTitle),
         backgroundColor: PlasmaColors.background,
@@ -1304,7 +1367,7 @@ class _ClassicScreenState extends State<ClassicScreen>
           IconButton(
             icon: const Icon(Icons.pause),
             tooltip: strings.pauseTooltip,
-            onPressed: _showPause,
+            onPressed: _moveSaveBlocked ? null : _showPause,
           ),
         ],
       ),
@@ -1383,6 +1446,36 @@ class _ClassicScreenState extends State<ClassicScreen>
             Text(_resolveStorageNotice(strings)!, textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 12,
                     color: PlasmaColors.warning)),
+          if (_moveSaveBlocked)
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                _moveSaveInFlight
+                    ? strings.moveSavePendingNotice
+                    : strings.moveSaveFailedNotice,
+                key: ValueKey(_moveSaveInFlight
+                    ? 'classic-move-save-pending'
+                    : 'classic-move-save-error'),
+                textAlign: TextAlign.center,
+                style: const TextStyle(fontSize: 12, color: PlasmaColors.warning),
+              ),
+            ),
+          if (_moveSaveBlocked && !_moveSaveInFlight)
+            Wrap(
+              alignment: WrapAlignment.center,
+              children: [
+                TextButton(
+                  key: const ValueKey('classic-retry-move-save'),
+                  onPressed: _commitPendingMove,
+                  child: Text(strings.retryMoveSaveLabel),
+                ),
+                TextButton(
+                  key: const ValueKey('classic-cancel-move-save'),
+                  onPressed: _cancelFailedMove,
+                  child: Text(strings.cancelLabel),
+                ),
+              ],
+            ),
           const SizedBox(height: 12),
           SizedBox(key: _boardKey, width: boardSize, height: boardSize,
             child: Stack(fit: StackFit.expand, children: [
@@ -1403,8 +1496,9 @@ class _ClassicScreenState extends State<ClassicScreen>
                 final col = index % 8;
                 return DragTarget<int>(
                   onWillAcceptWithDetails: (_) =>
-                      !state.gameOver && !_animationDirector.isAnimating,
+                      !_moveSaveBlocked && !state.gameOver && !_animationDirector.isAnimating,
                   onMove: (details) {
+                    if (_moveSaveBlocked) return;
                     if (_activeDragSlot != details.data || _hoveredCell != (row, col)) {
                       setState(() {
                         _activeDragSlot = details.data;
@@ -1418,6 +1512,7 @@ class _ClassicScreenState extends State<ClassicScreen>
                     }
                   },
                   onAcceptWithDetails: (details) {
+                    if (_moveSaveBlocked) return;
                     _traceGesture('target-accept slot=${details.data} row=$row col=$col');
                     final capturedTurn = _activeDragTurn;
                     if (capturedTurn != null) {
@@ -1455,7 +1550,7 @@ class _ClassicScreenState extends State<ClassicScreen>
                     return GestureDetector(
                       key: ValueKey('board-tap-$index'),
                       behavior: HitTestBehavior.opaque,
-                      onTap: _selectedSlot == null || state.gameOver
+                      onTap: _moveSaveBlocked || _selectedSlot == null || state.gameOver
                           ? null
                           : () => place(_selectedSlot!, row, col),
                       child: Semantics(
@@ -1497,7 +1592,7 @@ class _ClassicScreenState extends State<ClassicScreen>
                   key: ValueKey('tray-select-$index'),
                   behavior: HitTestBehavior.opaque,
                   onPointerDown: (PointerDownEvent event) {
-                    if (_animationDirector.isAnimating) {
+                    if (_moveSaveBlocked || _animationDirector.isAnimating) {
                       _traceGesture('animating-pointer-ignored slot=$index');
                       return;
                     }
@@ -1553,11 +1648,11 @@ class _ClassicScreenState extends State<ClassicScreen>
                   selected: _selectedSlot == index,
                   label: 'Tray slot ${index + 1}',
                   child: LongPressDraggable<int>(
-                  maxSimultaneousDrags: 1,
+                  maxSimultaneousDrags: _moveSaveBlocked ? 0 : 1,
                   dragAnchorStrategy: pointerDragAnchorStrategy,
                   feedbackOffset: Offset.zero,
                   onDragStarted: () {
-                    if (_animationDirector.isAnimating) {
+                    if (_moveSaveBlocked || _animationDirector.isAnimating) {
                       _traceGesture('animating-drag-suppressed slot=$index');
                       return;
                     }
@@ -1568,6 +1663,7 @@ class _ClassicScreenState extends State<ClassicScreen>
                     _traceGesture('drag-start slot=$index');
                   },
                   onDragUpdate: (details) {
+                    if (_moveSaveBlocked) return;
                     _lastDragFinger = details.globalPosition;
                     _dragUpdateCount++;
                     final hovered = _cellFromGlobal(details.globalPosition);
@@ -1644,6 +1740,7 @@ class _ClassicScreenState extends State<ClassicScreen>
             ])),
         ])));
       })),
+      ),
     );
   }
 }

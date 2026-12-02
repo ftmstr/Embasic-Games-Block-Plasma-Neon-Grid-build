@@ -160,6 +160,15 @@ class AppStrings {
   final String unsupportedNotice;
   final String unavailableNotice;
   final String saveFailedNotice;
+  String get moveSavePendingNotice => localeCode == 'tr'
+      ? 'Hamle kaydediliyor…'
+      : 'Saving move…';
+  String get moveSaveFailedNotice => localeCode == 'tr'
+      ? 'Hamle kaydedilemedi. Tekrar deneyin.'
+      : 'Move could not be saved. Try again.';
+  String get retryMoveSaveLabel => localeCode == 'tr'
+      ? 'TEKRAR KAYDET'
+      : 'RETRY SAVE';
   String get newGameSaveFailedNotice => localeCode == 'tr'
       ? 'Yeni oyun başlatılamadı. Tekrar deneyin.'
       : 'Could not start a new game. Try again.';
