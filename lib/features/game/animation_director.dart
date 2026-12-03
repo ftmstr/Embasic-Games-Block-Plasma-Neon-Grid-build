@@ -200,7 +200,11 @@ class BoardAnimationDirector extends ChangeNotifier {
 
   void _onStatus(AnimationStatus status) {
     if (_disposed) return;
-    if (status == AnimationStatus.completed || status == AnimationStatus.dismissed) {
+    // A forward(from: 0) replay may emit dismissed while resetting the
+    // controller. It is not a lifecycle cancellation: clearing the newly
+    // staged descriptor here would erase the next accepted move's effect.
+    // Explicit cancel/dispose own cleanup; completion alone settles a run.
+    if (status == AnimationStatus.completed) {
       cancel();
     }
   }
