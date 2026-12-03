@@ -42,7 +42,7 @@ Future<Uint8List> _frame(WidgetTester tester, BoardAnimationDirector director,
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder);
     NeonBoardPainter(cells: s.board, animationDirector: director)
-        .paint(canvas, const Size.square(_size.toDouble()));
+        .paint(canvas, Size.square(_size.toDouble()));
     final picture = recorder.endRecording();
     final image = picture.toImageSync(_size, _size);
     try {
