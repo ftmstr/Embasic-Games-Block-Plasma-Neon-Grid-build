@@ -24,7 +24,9 @@ class PlasmaParticle {
   final Color color;
 }
 
-/// Read-only visual effect snapshot consumed by [NeonBoardPainter].
+enum BoardEffectKind { idle, plasmaSnap, neonSweep }
+
+/// Immutable deterministic presentation descriptor consumed by the painter.
 class BoardEffectState {
   const BoardEffectState({
     this.placedCells = const [],
@@ -52,6 +54,14 @@ class BoardEffectState {
 
   bool get isIdle =>
       placedCells.isEmpty && clearedCells.isEmpty && particles.isEmpty;
+
+  BoardEffectKind get kind => isIdle
+      ? BoardEffectKind.idle
+      : isLineClear ? BoardEffectKind.neonSweep : BoardEffectKind.plasmaSnap;
+
+  /// The first 80ms of the 330ms sweep is a stationary pulse.
+  double get sweepProgress =>
+      ((progress * 330.0 - 80.0) / 250.0).clamp(0.0, 1.0);
 
   @override
   bool operator ==(Object other) =>
@@ -115,10 +125,10 @@ class BoardAnimationDirector extends ChangeNotifier {
   void trigger(MoveResult result, {required bool reduceMotion}) {
     if (_disposed || !result.accepted) return;
     _controller.stop();
-    _placedCells = result.placedCellIndices;
-    _clearedCells = result.clearedCellIndices;
-    _clearedRows = result.clearedRowIndices;
-    _clearedColumns = result.clearedColumnIndices;
+    _placedCells = List<int>.unmodifiable(result.placedCellIndices.toSet());
+    _clearedCells = List<int>.unmodifiable(result.clearedCellIndices.toSet());
+    _clearedRows = List<int>.unmodifiable(result.clearedRowIndices.toSet());
+    _clearedColumns = List<int>.unmodifiable(result.clearedColumnIndices.toSet());
     _effectColor = result.placedColorIndex > 0
         ? PlasmaColors.block(result.placedColorIndex)
         : PlasmaColors.cyan;
@@ -156,16 +166,35 @@ class BoardAnimationDirector extends ChangeNotifier {
           vx: math.cos(angle) * speed,
           vy: math.sin(angle) * speed,
           radius: 1.8 + (p % 2) * 0.9,
-          color: p.isEven ? _effectColor : PlasmaColors.text,
+          color: switch (p % 4) {
+            0 => PlasmaColors.cyan,
+            1 => PlasmaColors.blue,
+            2 => PlasmaColors.violet,
+            _ => PlasmaColors.text,
+          },
         ));
       }
     }
     _frozenParticles = List<PlasmaParticle>.unmodifiable(_particleBuffer);
   }
 
+  // Quantize to the controller's integer-microsecond timeline so equivalent
+  // sampled times use identical presentation geometry, independent of float
+  // arithmetic at a frame boundary.
+  double _sampleProgress(double progress) {
+    final micros = _controller.duration!.inMicroseconds;
+    return (progress.clamp(0.0, 1.0) * micros).round() / micros;
+  }
+
   void _onTick() {
     if (_disposed) return;
-    _syncEffect(_controller.value);
+    final progress = _sampleProgress(_controller.value);
+    if (progress >= 1.0) {
+      // Settle on the exact endpoint rather than waiting an extra vsync.
+      cancel();
+      return;
+    }
+    _syncEffect(progress);
     notifyListeners();
   }
 

@@ -36,6 +36,11 @@ class NeonBoardPainter extends CustomPainter {
     ..isAntiAlias = true
     ..style = PaintingStyle.fill;
   static final Paint _effectPaint = Paint()..isAntiAlias = true;
+  static final Paint _gradientPaint = Paint()..isAntiAlias = true;
+  static final Paint _haloPaint = Paint()
+    ..isAntiAlias = true
+    ..style = PaintingStyle.stroke
+    ..strokeWidth = 2.6;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -116,80 +121,116 @@ class NeonBoardPainter extends CustomPainter {
       _drawColorVisionCue(canvas, drawRect, colorIndex);
     }
 
-    if (activeEffect != null && !activeEffect.isIdle && activeEffect.isLineClear) {
-      _paintLineClear(canvas, size, cellWidth, cellHeight, activeEffect);
+    if (activeEffect != null && !activeEffect.isIdle) {
+      if (activeEffect.kind == BoardEffectKind.neonSweep) {
+        _paintLineClear(canvas, size, cellWidth, cellHeight, activeEffect);
+      } else if (activeEffect.kind == BoardEffectKind.plasmaSnap) {
+        _paintSnap(canvas, size, cellWidth, cellHeight, activeEffect);
+      }
     }
   }
 
-  void _paintLineClear(
-    Canvas canvas,
-    Size size,
-    double cellWidth,
-    double cellHeight,
-    BoardEffectState active,
-  ) {
+  // One restrained local stroke, clipped to the board. No blur/saveLayer,
+  // no change to the settled block colors or hit targets.
+  void _paintSnap(Canvas canvas, Size size, double cw, double ch,
+      BoardEffectState active) {
     canvas.save();
     canvas.clipRRect(RRect.fromRectAndRadius(Offset.zero & size, _boardRadius));
     try {
       final p = active.progress;
-      final pulseAlpha = p < 0.24
-          ? (p / 0.24) * 0.42
-          : ((1.0 - p) / 0.76) * 0.42;
-      final clampedAlpha = pulseAlpha.clamp(0.0, 0.42);
-
-      _effectPaint.color = active.effectColor.withValues(alpha: clampedAlpha);
-      for (final r in active.clearedRows) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(0, r * cellHeight + 1.5, size.width, cellHeight - 3),
-            _cellRadius,
-          ),
-          _effectPaint,
-        );
+      final cell = cw < ch ? cw : ch;
+      final alpha = (1.0 - p) * (active.reduceMotion ? 0.38 : 0.74);
+      _haloPaint.color = (active.reduceMotion
+              ? PlasmaColors.cyan
+              : Color.lerp(PlasmaColors.cyan, PlasmaColors.blue, p)!)
+          .withValues(alpha: alpha);
+      for (final index in active.placedCells) {
+        final x = (index % 8) * cw;
+        final y = (index ~/ 8) * ch;
+        if (active.reduceMotion) {
+          canvas.drawRRect(RRect.fromRectAndRadius(
+              Rect.fromLTWH(x + 3, y + 3, cw - 6, ch - 6), _innerRadius),
+              _haloPaint);
+        } else {
+          canvas.drawCircle(Offset(x + cw / 2, y + ch / 2),
+              cell * (0.48 + 0.32 * p), _haloPaint);
+        }
       }
-      for (final c in active.clearedColumns) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromLTWH(c * cellWidth + 1.5, 0, cellWidth - 3, size.height),
-            _cellRadius,
-          ),
-          _effectPaint,
-        );
+    } finally {
+      canvas.restore();
+    }
+  }
+
+  void _paintLineClear(Canvas canvas, Size size, double cw, double ch,
+      BoardEffectState active) {
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(Offset.zero & size, _boardRadius));
+    try {
+      final p = active.progress;
+      final travel = active.sweepProgress;
+      final pulsing = p <= 80.0 / 330.0;
+      final moving = !active.reduceMotion && !pulsing;
+      final pulseAlpha = (p / (80.0 / 330.0)).clamp(0.0, 1.0) * 0.42;
+      final fade = 1.0 - travel;
+      final opacity = moving
+          ? (0.42 + 0.34 * 4.0 * travel * fade) * fade
+          : active.reduceMotion ? (1.0 - p) * 0.36 : pulseAlpha;
+      final shrink = moving ? 1.0 - travel * 0.55 : 1.0;
+
+      // Two shaders per frame at most (row / column), reused over the unique
+      // clear-cell union. Intersections are painted once, with row priority.
+      // The shader's origin travels along the axis, not the grid or hit area.
+      final colors = moving ? [
+        PlasmaColors.cyan.withValues(alpha: opacity),
+        PlasmaColors.blue.withValues(alpha: opacity),
+        PlasmaColors.violet.withValues(alpha: opacity),
+      ] : const <Color>[];
+      final start = -0.4 + travel * 1.1;
+      final horizontal = moving && active.clearedRows.isNotEmpty
+          ? LinearGradient(colors: colors).createShader(Rect.fromLTWH(
+              start * size.width, 0, size.width * 0.75, size.height))
+          : null;
+      final vertical = moving && active.clearedColumns.isNotEmpty
+          ? LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+              colors: colors).createShader(Rect.fromLTWH(
+              0, start * size.height, size.width, size.height * 0.75))
+          : null;
+      _effectPaint.color = (active.reduceMotion ? PlasmaColors.cyan
+          : active.effectColor).withValues(alpha: opacity);
+      for (final index in active.clearedCells) {
+        final row = index ~/ 8;
+        final col = index % 8;
+        final center = Offset((col + 0.5) * cw, (row + 0.5) * ch);
+        final rect = Rect.fromCenter(center: center,
+            width: (cw - 4) * shrink, height: (ch - 4) * shrink);
+        final rounded = RRect.fromRectAndRadius(rect, _innerRadius);
+        if (active.reduceMotion) {
+          _haloPaint.color = PlasmaColors.cyan.withValues(alpha: opacity);
+          canvas.drawRRect(rounded, _haloPaint);
+        } else if (moving) {
+          _gradientPaint.shader = active.clearedRows.contains(row)
+              ? horizontal : vertical;
+          if (_gradientPaint.shader != null) {
+            canvas.drawRRect(rounded, _gradientPaint);
+          } else {
+            canvas.drawRRect(rounded, _effectPaint);
+          }
+        } else {
+          canvas.drawRRect(rounded, _effectPaint);
+        }
       }
 
       if (!active.reduceMotion) {
-        final cellAlpha = ((1.0 - p) * 0.8).clamp(0.0, 0.8);
-        final shrink = (1.0 - p * 0.55).clamp(0.35, 1.0);
-        for (final idx in active.clearedCells) {
-          final r = idx ~/ 8;
-          final c = idx % 8;
-          final center = Offset((c + 0.5) * cellWidth, (r + 0.5) * cellHeight);
-          final dissolveRect = Rect.fromCenter(
-            center: center,
-            width: (cellWidth - 4) * shrink,
-            height: (cellHeight - 4) * shrink,
-          );
-          final dissolveRRect = RRect.fromRectAndRadius(dissolveRect, _innerRadius);
-          _effectPaint.color = active.effectColor.withValues(alpha: cellAlpha * 0.75);
-          canvas.drawRRect(dissolveRRect, _effectPaint);
-          if (dissolveRect.width > 6 && dissolveRect.height > 6) {
-            _effectPaint.color = PlasmaColors.text.withValues(alpha: cellAlpha * 0.35);
-            canvas.drawRRect(
-              RRect.fromRectAndRadius(dissolveRect.deflate(2.0), _innerRadius),
-              _effectPaint,
-            );
-          }
-        }
-
         final particleAlpha = (1.0 - p).clamp(0.0, 1.0);
         for (final particle in active.particles) {
-          final px = (particle.originCol + particle.vx * p) * cellWidth;
-          final py = (particle.originRow + particle.vy * p) * cellHeight;
+          final px = (particle.originCol + particle.vx * p) * cw;
+          final py = (particle.originRow + particle.vy * p) * ch;
           _effectPaint.color = particle.color.withValues(alpha: particleAlpha);
           canvas.drawCircle(Offset(px, py), particle.radius, _effectPaint);
         }
       }
     } finally {
+      _gradientPaint.shader = null;
       canvas.restore();
     }
   }

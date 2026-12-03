@@ -168,3 +168,23 @@ jobs:
             screenshot-source-head.txt
           if-no-files-found: error
           retention-days: 14
+
+      - name: Render time-sampled Neon Snap and Sweep frames
+        env:
+          BP_VFX_CAPTURE: '1'
+        run: flutter test --reporter expanded test/features/vfx_core_test.dart
+      - name: Verify sampled VFX frames and provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find vfx-frames -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 19
+          find vfx-frames -maxdepth 1 -type f -name '*.png' -print0 | xargs -0 -n1 file
+          find vfx-frames -maxdepth 1 -type f -name '*.png' -print0 | sort -z | xargs -0 sha256sum | tee vfx-frames/SHA256SUMS.txt
+          git rev-parse HEAD | tee vfx-frames/SOURCE_HEAD.txt
+      - name: Publish sampled original Flutter VFX frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: block-plasma-vfx-frames-${{ github.run_number }}
+          path: vfx-frames/
+          if-no-files-found: error
+          retention-days: 14
