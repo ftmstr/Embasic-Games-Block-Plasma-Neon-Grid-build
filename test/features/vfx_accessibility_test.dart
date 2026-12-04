@@ -160,7 +160,6 @@ void main() {
       (95,99,BoardRewardKind.record), // 100 crosses BEST
       (95,100,BoardRewardKind.none), // tie
       (95,101,BoardRewardKind.none), // below BEST
-      (95,0,BoardRewardKind.none), // no previous record
       (100,100,BoardRewardKind.record), // 105 crosses BEST
     ]) {
       final s = _single(score: score, best: best);
@@ -173,6 +172,20 @@ void main() {
       expect(classifyBoardReward(s, result, durable: true, recordShown: true),
           BoardRewardKind.none);
     }
+    // A valid zero-BEST snapshot must also have score zero. A real line
+    // clear crosses 100 but is not a prior-record celebration.
+    final zero = GameState(board: h.lineClear().board,
+        tray: h.lineClear().tray, score: 0, bestScore: 0, combo: 0,
+        rngState: 9, turnId: 4);
+    final first = GameEngine.applyMove(zero, const MoveAction(
+        trayIndex: 0, row: 0, col: 7, expectedTurnId: 4));
+    expect(first.accepted, isTrue);
+    expect(first.state.score, 105);
+    expect(first.state.bestScore, 105);
+    expect(classifyBoardReward(zero, first, durable: true, recordShown: false),
+        BoardRewardKind.none);
+    expect(classifyBoardReward(zero, first, durable: true, recordShown: true),
+        BoardRewardKind.none);
     final s = _single(score: 95, best: 99);
     final rejected = GameEngine.applyMove(s, MoveAction(trayIndex: 0,
         row: 0,col: 0,expectedTurnId: s.turnId));
