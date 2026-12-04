@@ -781,6 +781,8 @@ class _ClassicScreenState extends State<ClassicScreen>
   bool _settingsTouchedInSession = false;
   bool _statsTouchedInSession = false;
   bool _gameOverRecordedForRun = false;
+  // Ephemeral once per active Classic route, not persisted or replayed.
+  bool _recordRewardShown = false;
   List<String> _runUnlockedBadges = const <String>[];
   bool _loading = true;
   bool _needsReset = false;
@@ -1164,6 +1166,13 @@ class _ClassicScreenState extends State<ClassicScreen>
   }
 
   void _publishAcceptedMove(MoveResult result, {required bool reduceMotion}) {
+    // This is reached only after ACK for available storage; the explicit
+    // unavailable-storage path retains basic feedback without special rewards.
+    final reward = classifyBoardReward(state, result,
+        durable: _repository != null, recordShown: _recordRewardShown);
+    final calmAtPublish = reduceMotion ||
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+        _settings.calmEffects;
     // Use the latest stats, including any root load completed during save.
     var nextStats = _stats.recordMove(
       placedCells: result.placedCellIndices.length,
@@ -1182,6 +1191,7 @@ class _ClassicScreenState extends State<ClassicScreen>
       state = result.state;
       _stats = nextStats;
       if (recordEnd) _gameOverRecordedForRun = true;
+      if (reward == BoardRewardKind.record) _recordRewardShown = true;
       if (newlyUnlocked.isNotEmpty) {
         _runUnlockedBadges = <String>{
           ..._runUnlockedBadges,
@@ -1198,7 +1208,7 @@ class _ClassicScreenState extends State<ClassicScreen>
     } catch (_) {
       if (kDebugMode) debugPrint('BP-NG-STATS save dispatch failed');
     }
-    _animationDirector.trigger(result, reduceMotion: reduceMotion);
+    _animationDirector.trigger(result, reduceMotion: calmAtPublish, reward: reward);
     unawaited(_feedback.notifyMove(result));
   }
 

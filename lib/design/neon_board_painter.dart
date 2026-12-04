@@ -21,6 +21,7 @@ class NeonBoardPainter extends CustomPainter {
   static const Radius _boardRadius = Radius.circular(6);
   static const Radius _cellRadius = Radius.circular(5);
   static const Radius _innerRadius = Radius.circular(4);
+  static const _rewardGold = Color(0xFFFFCD6B);
 
   static final Paint _fill = Paint()..isAntiAlias = true;
   static final Paint _stroke = Paint()
@@ -60,6 +61,7 @@ class NeonBoardPainter extends CustomPainter {
     final hasSnap = activeEffect != null &&
         !activeEffect.isIdle &&
         !activeEffect.reduceMotion &&
+        activeEffect.reward != BoardRewardKind.overload &&
         activeEffect.placedCells.isNotEmpty;
 
     for (var index = 0; index < 64; index++) {
@@ -122,11 +124,44 @@ class NeonBoardPainter extends CustomPainter {
     }
 
     if (activeEffect != null && !activeEffect.isIdle) {
-      if (activeEffect.kind == BoardEffectKind.neonSweep) {
-        _paintLineClear(canvas, size, cellWidth, cellHeight, activeEffect);
-      } else if (activeEffect.kind == BoardEffectKind.plasmaSnap) {
-        _paintSnap(canvas, size, cellWidth, cellHeight, activeEffect);
+      if (activeEffect.reward != BoardRewardKind.overload) {
+        if (activeEffect.kind == BoardEffectKind.neonSweep) {
+          _paintLineClear(canvas, size, cellWidth, cellHeight, activeEffect);
+        } else if (activeEffect.kind == BoardEffectKind.plasmaSnap) {
+          _paintSnap(canvas, size, cellWidth, cellHeight, activeEffect);
+        }
       }
+      if (activeEffect.reward == BoardRewardKind.record ||
+          activeEffect.reward == BoardRewardKind.overload) {
+        _paintRewardRim(canvas, size, activeEffect);
+      }
+    }
+  }
+
+  // A single clipped, stationary rim. No overlay on the HUD or result
+  // controls, no extra ticker, no blur, and no extension of input lock.
+  void _paintRewardRim(Canvas canvas, Size size, BoardEffectState active) {
+    final p = active.progress;
+    final record = active.reward == BoardRewardKind.record;
+    final color = record
+        ? (active.reduceMotion || p <= 0.65
+            ? _rewardGold
+            : Color.lerp(_rewardGold, PlasmaColors.cyan,
+                ((p - 0.65) / 0.35).clamp(0.0, 1.0))!)
+        : (active.reduceMotion
+            ? PlasmaColors.pink
+            : Color.lerp(PlasmaColors.violet, PlasmaColors.pink,
+                (p * 4.0).clamp(0.0, 1.0))!);
+    final opacity = (1.0 - p) * 0.96;
+    final rect = (Offset.zero & size).deflate(2.0);
+    if (rect.isEmpty) return;
+    canvas.save();
+    canvas.clipRRect(RRect.fromRectAndRadius(Offset.zero & size, _boardRadius));
+    try {
+      _haloPaint.color = color.withValues(alpha: opacity);
+      canvas.drawRRect(RRect.fromRectAndRadius(rect, _boardRadius), _haloPaint);
+    } finally {
+      canvas.restore();
     }
   }
 
@@ -180,11 +215,16 @@ class NeonBoardPainter extends CustomPainter {
       // Two shaders per frame at most (row / column), reused over the unique
       // clear-cell union. Intersections are painted once, with row priority.
       // The shader's origin travels along the axis, not the grid or hit area.
-      final colors = moving ? [
-        PlasmaColors.cyan.withValues(alpha: opacity),
-        PlasmaColors.blue.withValues(alpha: opacity),
-        PlasmaColors.violet.withValues(alpha: opacity),
-      ] : const <Color>[];
+      final palette = active.reward != BoardRewardKind.combo
+          ? const [PlasmaColors.cyan, PlasmaColors.blue, PlasmaColors.violet]
+          : switch (active.rewardCombo) {
+              2 => const [PlasmaColors.blue, PlasmaColors.blue, PlasmaColors.violet],
+              3 => const [PlasmaColors.violet, PlasmaColors.pink, PlasmaColors.pink],
+              _ => const [PlasmaColors.pink, _rewardGold, _rewardGold],
+            };
+      final colors = moving
+          ? [for (final color in palette) color.withValues(alpha: opacity)]
+          : const <Color>[];
       final start = -0.4 + travel * 1.1;
       final horizontal = moving && active.clearedRows.isNotEmpty
           ? LinearGradient(colors: colors).createShader(Rect.fromLTWH(
@@ -196,7 +236,8 @@ class NeonBoardPainter extends CustomPainter {
               0, start * size.height, size.width, size.height * 0.75))
           : null;
       _effectPaint.color = (active.reduceMotion ? PlasmaColors.cyan
-          : active.effectColor).withValues(alpha: opacity);
+          : active.reward == BoardRewardKind.combo
+              ? palette.first : active.effectColor).withValues(alpha: opacity);
       for (final index in active.clearedCells) {
         final row = index ~/ 8;
         final col = index % 8;

@@ -188,3 +188,23 @@ jobs:
           path: vfx-frames/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Render time-sampled committed reward frames
+        env:
+          BP_VFX_REWARD_CAPTURE: '1'
+        run: flutter test --reporter expanded test/features/vfx_reward_test.dart
+      - name: Verify sampled reward frames and provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find vfx-reward-frames -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 19
+          find vfx-reward-frames -maxdepth 1 -type f -name '*.png' -print0 | xargs -0 -n1 file
+          find vfx-reward-frames -maxdepth 1 -type f -name '*.png' -print0 | sort -z | xargs -0 sha256sum | tee vfx-reward-frames/SHA256SUMS.txt
+          git rev-parse HEAD | tee vfx-reward-frames/SOURCE_HEAD.txt
+      - name: Publish sampled original Flutter reward frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: block-plasma-vfx-reward-frames-${{ github.run_number }}
+          path: vfx-reward-frames/
+          if-no-files-found: error
+          retention-days: 14

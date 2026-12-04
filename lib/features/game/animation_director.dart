@@ -26,6 +26,31 @@ class PlasmaParticle {
 
 enum BoardEffectKind { idle, plasmaSnap, neonSweep }
 
+/// A single dominant presentation-only reward per acknowledged move.
+/// Volatile play retains its existing basic effect and feedback.
+enum BoardRewardKind { none, combo, record, overload }
+
+BoardRewardKind classifyBoardReward(
+  GameState previous,
+  MoveResult result, {
+  required bool durable,
+  required bool recordShown,
+}) {
+  if (!durable || !result.accepted) return BoardRewardKind.none;
+  if (result.state.gameOver) return BoardRewardKind.overload;
+  if (!recordShown &&
+      previous.bestScore > 0 &&
+      result.state.score >= 100 &&
+      result.state.score > previous.bestScore &&
+      result.state.bestScore > previous.bestScore) {
+    return BoardRewardKind.record;
+  }
+  if (result.clearedCellIndices.isNotEmpty && result.state.combo > 1) {
+    return BoardRewardKind.combo;
+  }
+  return BoardRewardKind.none;
+}
+
 /// Immutable deterministic presentation descriptor consumed by the painter.
 class BoardEffectState {
   const BoardEffectState({
@@ -38,6 +63,8 @@ class BoardEffectState {
     this.reduceMotion = false,
     this.isLineClear = false,
     this.particles = const [],
+    this.reward = BoardRewardKind.none,
+    this.rewardCombo = 0,
   });
 
   static const idle = BoardEffectState();
@@ -51,6 +78,8 @@ class BoardEffectState {
   final bool reduceMotion;
   final bool isLineClear;
   final List<PlasmaParticle> particles;
+  final BoardRewardKind reward;
+  final int rewardCombo;
 
   bool get isIdle =>
       placedCells.isEmpty && clearedCells.isEmpty && particles.isEmpty;
@@ -71,6 +100,8 @@ class BoardEffectState {
           other.isLineClear == isLineClear &&
           other.reduceMotion == reduceMotion &&
           other.effectColor == effectColor &&
+          other.reward == reward &&
+          other.rewardCombo == rewardCombo &&
           identical(other.placedCells, placedCells) &&
           identical(other.clearedCells, clearedCells) &&
           identical(other.clearedRows, clearedRows) &&
@@ -83,6 +114,8 @@ class BoardEffectState {
         isLineClear,
         reduceMotion,
         effectColor,
+        reward,
+        rewardCombo,
         identityHashCode(placedCells),
         identityHashCode(clearedCells),
         identityHashCode(clearedRows),
@@ -115,6 +148,8 @@ class BoardAnimationDirector extends ChangeNotifier {
   Color _effectColor = PlasmaColors.cyan;
   bool _reduceMotion = false;
   bool _isLineClear = false;
+  BoardRewardKind _reward = BoardRewardKind.none;
+  int _rewardCombo = 0;
   final List<PlasmaParticle> _particleBuffer = <PlasmaParticle>[];
   List<PlasmaParticle> _frozenParticles = const [];
   BoardEffectState _effect = BoardEffectState.idle;
@@ -122,7 +157,8 @@ class BoardAnimationDirector extends ChangeNotifier {
   BoardEffectState get effect => _effect;
   bool get isAnimating => !_disposed && _controller.isAnimating;
 
-  void trigger(MoveResult result, {required bool reduceMotion}) {
+  void trigger(MoveResult result, {required bool reduceMotion,
+      BoardRewardKind reward = BoardRewardKind.none}) {
     if (_disposed || !result.accepted) return;
     _controller.stop();
     _placedCells = List<int>.unmodifiable(result.placedCellIndices.toSet());
@@ -134,6 +170,8 @@ class BoardAnimationDirector extends ChangeNotifier {
         : PlasmaColors.cyan;
     _reduceMotion = reduceMotion;
     _isLineClear = _clearedCells.isNotEmpty;
+    _reward = reward;
+    _rewardCombo = reward == BoardRewardKind.combo ? result.state.combo : 0;
 
     _populateParticles();
 
@@ -220,6 +258,8 @@ class BoardAnimationDirector extends ChangeNotifier {
       reduceMotion: _reduceMotion,
       isLineClear: _isLineClear,
       particles: _frozenParticles,
+      reward: _reward,
+      rewardCombo: _rewardCombo,
     );
   }
 
@@ -233,6 +273,8 @@ class BoardAnimationDirector extends ChangeNotifier {
     _particleBuffer.clear();
     _frozenParticles = const [];
     _isLineClear = false;
+    _reward = BoardRewardKind.none;
+    _rewardCombo = 0;
     _effect = BoardEffectState.idle;
     notifyListeners();
   }
