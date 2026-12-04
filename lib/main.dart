@@ -880,6 +880,26 @@ class _ClassicScreenState extends State<ClassicScreen>
     }
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Subscribe to the OS motion preference even when no new move is made.
+    _stopMovingEffectIfReduced();
+  }
+
+  void _stopMovingEffectIfReduced() {
+    final reduceMotion =
+        (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
+        _settings.calmEffects;
+    if (!_loading && reduceMotion &&
+        _animationDirector.isAnimating &&
+        !_animationDirector.effect.reduceMotion) {
+      // The move is already committed. Settle its presentation immediately,
+      // without repeating it, changing the score or extending the input lock.
+      _animationDirector.cancel();
+    }
+  }
+
   void _onExternalSettingsChanged() {
     final next = widget.settingsListenable?.value;
     if (next == null || !mounted || _settingsTouchedInSession || next == _settings) {
@@ -887,6 +907,7 @@ class _ClassicScreenState extends State<ClassicScreen>
     }
     _feedback.updateSettings(next);
     setState(() => _settings = next);
+    _stopMovingEffectIfReduced();
   }
 
   void _onExternalStatsChanged() {
@@ -1003,6 +1024,7 @@ class _ClassicScreenState extends State<ClassicScreen>
     _settingsTouchedInSession = true;
     _feedback.updateSettings(next);
     setState(() => _settings = next);
+    _stopMovingEffectIfReduced();
     if (widget.onSettingsChanged != null) {
       widget.onSettingsChanged!(next);
       return;
