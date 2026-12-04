@@ -798,6 +798,8 @@ class _ClassicScreenState extends State<ClassicScreen>
   (int, int)? _hoveredCell;
   int _dragUpdateCount = 0;
   int _scorePulseCounter = 0;
+  // Once motion is suppressed, never restart that committed HUD pulse.
+  bool _hudMotionSuppressedForPulse = false;
   _StorageNoticeKind? _storageNoticeKind;
   MoveResult? _pendingMove;
   bool _moveSaveInFlight = false;
@@ -891,6 +893,9 @@ class _ClassicScreenState extends State<ClassicScreen>
     final reduceMotion =
         (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
         _settings.calmEffects;
+    if (!_loading && reduceMotion && _scorePulseCounter > 0) {
+      _hudMotionSuppressedForPulse = true;
+    }
     if (!_loading && reduceMotion &&
         _animationDirector.isAnimating &&
         !_animationDirector.effect.reduceMotion) {
@@ -1221,6 +1226,7 @@ class _ClassicScreenState extends State<ClassicScreen>
         }.toList(growable: false);
       }
       _scorePulseCounter++;
+      _hudMotionSuppressedForPulse = calmAtPublish;
       _selectedSlot = null;
       _hoveredCell = null;
     });
@@ -1430,6 +1436,7 @@ class _ClassicScreenState extends State<ClassicScreen>
         final reduceMotion =
             (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ||
             _settings.calmEffects;
+        final hudReduceMotion = reduceMotion || _hudMotionSuppressedForPulse;
         final heightBudget = constraints.maxHeight -
             (state.gameOver ? 325 : 245);
         final boardSize = (constraints.maxWidth - 32).clamp(
@@ -1449,18 +1456,23 @@ class _ClassicScreenState extends State<ClassicScreen>
                 children: [
                   Text(strings.bestLabel(state.bestScore),
                       style: const TextStyle(color: PlasmaColors.secondary)),
-                  TweenAnimationBuilder<double>(
+                  KeyedSubtree(
+                    // Replace the active implicit tween on reduction. A
+                    // zero duration alone does not settle an unchanged target.
+                    key: ValueKey(('score-hud-motion', hudReduceMotion)),
+                    child: TweenAnimationBuilder<double>(
                     key: ValueKey('score-pulse-$_scorePulseCounter'),
                     tween: Tween<double>(
-                      begin: (!reduceMotion && _scorePulseCounter > 0) ? 1.08 : 1.0,
+                      begin: (!hudReduceMotion && _scorePulseCounter > 0) ? 1.08 : 1.0,
                       end: 1.0,
                     ),
-                    duration: reduceMotion
+                    duration: hudReduceMotion
                         ? Duration.zero
                         : const Duration(milliseconds: 180),
                     curve: Curves.easeOut,
                     builder: (context, scale, child) =>
-                        Transform.scale(scale: scale, child: child),
+                        Transform.scale(scale: hudReduceMotion ? 1.0 : scale,
+                            child: child),
                     child: Text(
                       strings.scoreLabel(state.score),
                       style: const TextStyle(
@@ -1469,6 +1481,7 @@ class _ClassicScreenState extends State<ClassicScreen>
                         color: PlasmaColors.cyan,
                       ),
                     ),
+                  ),
                   ),
                 ],
               ),
@@ -1722,22 +1735,26 @@ class _ClassicScreenState extends State<ClassicScreen>
               ));
             }),
           )),
-          if (state.combo > 0) TweenAnimationBuilder<double>(
+          if (state.combo > 0) KeyedSubtree(
+            key: ValueKey(('combo-hud-motion', hudReduceMotion)),
+            child: TweenAnimationBuilder<double>(
             key: ValueKey('combo-pulse-$_scorePulseCounter'),
             tween: Tween<double>(
-              begin: (!reduceMotion && _scorePulseCounter > 0) ? 0.92 : 1.0,
+              begin: (!hudReduceMotion && _scorePulseCounter > 0) ? 0.92 : 1.0,
               end: 1.0,
             ),
-            duration: reduceMotion
+            duration: hudReduceMotion
                 ? Duration.zero
                 : const Duration(milliseconds: 170),
             curve: Curves.easeOutBack,
             builder: (context, t, child) => Transform.scale(
-              scale: t,
-              child: Opacity(opacity: t.clamp(0.0, 1.0), child: child),
+              scale: hudReduceMotion ? 1.0 : t,
+              child: Opacity(opacity: hudReduceMotion ? 1.0 : t.clamp(0.0, 1.0),
+                  child: child),
             ),
             child: Text(strings.comboLabel(state.combo),
               style: const TextStyle(color: PlasmaColors.lime)),
+          ),
           ),
           if (state.gameOver) Padding(
             padding: const EdgeInsets.all(8),

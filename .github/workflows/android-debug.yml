@@ -228,3 +228,23 @@ jobs:
           path: vfx-access-frames/
           if-no-files-found: error
           retention-days: 14
+
+      - name: Render HUD motion transition frames
+        env:
+          BP_VFX_HUD_CAPTURE: '1'
+        run: flutter test --reporter expanded test/features/vfx_hud_motion_test.dart
+      - name: Verify HUD frame provenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find vfx-hud-frames -maxdepth 1 -type f -name '*.png' | wc -l)" -eq 6
+          find vfx-hud-frames -maxdepth 1 -type f -name '*.png' -print0 | xargs -0 -n1 file
+          find vfx-hud-frames -maxdepth 1 -type f -name '*.png' -print0 | sort -z | xargs -0 sha256sum | tee vfx-hud-frames/SHA256SUMS.txt
+          git rev-parse HEAD | tee vfx-hud-frames/SOURCE_HEAD.txt
+      - name: Publish actual Flutter HUD frames
+        uses: actions/upload-artifact@v4
+        with:
+          name: block-plasma-vfx-hud-frames-${{ github.run_number }}
+          path: vfx-hud-frames/
+          if-no-files-found: error
+          retention-days: 14
