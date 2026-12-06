@@ -148,8 +148,43 @@ jobs:
         run: |
           flutter pub get
           git diff --exit-code -- pubspec.lock
+      - name: D007 independent deterministic capture process A
+        env:
+          BP_D007_CAPTURE_DIR: d007-evidence/process-a
+        run: flutter test --reporter expanded test/features/deterministic_capture_test.dart
+      - name: D007 independent deterministic capture process B
+        env:
+          BP_D007_CAPTURE_DIR: d007-evidence/process-b
+        run: flutter test --reporter expanded test/features/deterministic_capture_test.dart
       - name: Render and capture actual Flutter UI (not AI images)
         run: flutter test --update-goldens --reporter expanded tool/capture_gameplay_test.dart
+      - name: Verify deterministic capture contract and canonical PNG
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(find d007-evidence -type f -name '*.png' | wc -l)" -eq 4
+          test "$(find d007-evidence -type f -name 'state-*.json' | wc -l)" -eq 4
+          for dir in process-a process-b; do
+            for index in 1 2; do
+              cmp d007-evidence/process-a/start-1.png "d007-evidence/$dir/start-$index.png"
+              cmp d007-evidence/process-a/state-1.json "d007-evidence/$dir/state-$index.json"
+              file "d007-evidence/$dir/start-$index.png"
+            done
+            cmp d007-evidence/process-a/capture-contract.json "d007-evidence/$dir/capture-contract.json"
+          done
+          cmp d007-evidence/process-a/start-1.png tool/goldens/02-gameplay-start-flutter.png
+          cp tool/goldens/02-gameplay-start-flutter.png d007-evidence/canonical-start.png
+          git rev-parse HEAD > d007-evidence/SOURCE_HEAD.txt
+          flutter --version --machine > d007-evidence/flutter-version.json
+          (cd d007-evidence && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
+          echo 'D007-CROSS-PROCESS-PASS four PNG/state captures and canonical PNG byte equal'
+      - name: Publish deterministic capture evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: block-plasma-d007-evidence-${{ github.run_number }}
+          path: d007-evidence/
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify screenshots and provenance
         shell: bash
         run: |

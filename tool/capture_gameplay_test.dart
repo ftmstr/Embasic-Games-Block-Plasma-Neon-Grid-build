@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:block_plasma_neon_grid/main.dart';
 import 'package:block_plasma_neon_grid/domain/game_engine.dart';
 import 'package:block_plasma_neon_grid/data/game_repository.dart';
+import '../test/support/startup_fixtures.dart';
 
 class _LoadedFixture implements GameRepository {
   _LoadedFixture(this.snapshot);
@@ -71,17 +72,28 @@ void main() {
         matchesGoldenFile('goldens/01-home-flutter.png'));
   });
 
-  testWidgets('Capture actual navigated gameplay with empty board', (tester) async {
+  testWidgets('Capture actual navigated gameplay with deterministic empty board', (tester) async {
     _portrait(tester);
+    // A loaded, zero-turn fixture fixes only the visual evidence contract.
+    // The separate natural-empty test still exercises the real time-seeded path.
+    final snapshot = GameEngine.newGame(seed: 314159);
     await tester.pumpWidget(RepaintBoundary(
       key: _captureKey,
-      child: BlockPlasmaApp(repository: _LoadedFixture(null)),
+      child: BlockPlasmaApp(repository: _LoadedFixture(snapshot),
+        settingsRepository: StartupSettingsFixture(),
+        statsRepository: StartupStatsFixture()),
     ));
     await tester.pumpAndSettle();
+    expect(find.text('PLAY'), findsOneWidget);
     await tester.tap(find.text('PLAY'));
     await tester.pumpAndSettle();
     expect(find.byType(DragTarget<int>), findsNWidgets(64));
     expect(find.byType(LongPressDraggable<int>), findsNWidgets(3));
+    final actual = (tester.state(find.byType(ClassicScreen)) as dynamic).state as GameState;
+    expect(actual.toJson(), snapshot.toJson());
+    expect(actual.rngState, 367923012);
+    expect(actual.tray.map((p) => p?.id).toList(),
+        ['j3', 'long4_h', 'long4_h']);
     await expectLater(find.byKey(_captureKey),
         matchesGoldenFile('goldens/02-gameplay-start-flutter.png'));
   });
