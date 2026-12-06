@@ -16,6 +16,8 @@ DIAG="$SHOT_DIR/diagnostics"
 mkdir -p "$DIAG"
 SELECTOR="$(dirname "${BASH_SOURCE[0]}")/native_ui_selector.py"
 SELFTEST="$(dirname "${BASH_SOURCE[0]}")/test_native_ui_selector.py"
+EVIDENCE="$(dirname "${BASH_SOURCE[0]}")/native_capture_evidence.py"
+EVIDENCE_TEST="$(dirname "${BASH_SOURCE[0]}")/test_native_capture_evidence.py"
 CAPTURE_SEQ=0
 WIDTH=0
 HEIGHT=0
@@ -49,6 +51,7 @@ on_exit() {
 }
 trap on_exit EXIT
 python3 "$SELFTEST" 2>&1 | tee "$DIAG/selector-selftest.log"
+python3 "$EVIDENCE_TEST" 2>&1 | tee "$DIAG/evidence-selftest.log"
 capture_screen() {
   local name="$1"
   local output="$SHOT_DIR/$name.png"
@@ -95,15 +98,15 @@ capture_ui() {
   local remote="/sdcard/bp-ng-$(basename "$TMP")-$CAPTURE_SEQ.xml"
   local partial="$UI_XML.partial" dimensions
   rm -f "$UI_XML" "$partial"
-  if ! adb shell uiautomator dump "$remote" >> "$DIAG/capture.log" 2>&1 ||
-     ! adb exec-out cat "$remote" > "$partial" 2>> "$DIAG/capture.log"; then
+  if ! timeout 20s adb shell uiautomator dump "$remote" >> "$DIAG/capture.log" 2>&1 ||
+     ! timeout 20s adb exec-out cat "$remote" > "$partial" 2>> "$DIAG/capture.log"; then
     echo "SMOKE-CAPTURE-FAIL sequence=$CAPTURE_SEQ dump/read" >&2
-    adb shell rm -f "$remote" >/dev/null 2>&1 || true
+    timeout 5s adb shell rm -f "$remote" >/dev/null 2>&1 || true
     rm -f "$partial"
     return 1
   fi
-  adb shell rm -f "$remote" >/dev/null 2>&1 || true
-  if ! dimensions="$(adb shell wm size | tr -d '\r' | sed -nE 's/^(Physical|Override) size: ([0-9]+)x([0-9]+)$/\2 \3/p' | tail -n 1)" || [[ -z "$dimensions" ]]; then
+  timeout 5s adb shell rm -f "$remote" >/dev/null 2>&1 || true
+  if ! dimensions="$(timeout 10s adb shell wm size | tr -d '\r' | sed -nE 's/^(Physical|Override) size: ([0-9]+)x([0-9]+)$/\2 \3/p' | tail -n 1)" || [[ -z "$dimensions" ]]; then
     echo 'SMOKE-CAPTURE-FAIL viewport' >&2
     rm -f "$partial"
     return 1
@@ -137,20 +140,76 @@ wait_ui() {
   return 1
 }
 # Diagnostic files live below the nine canonical root PNGs.
+# The early PNG and later XML are deliberately distinct diagnostic events.
+stamp() {
+  python3 "$EVIDENCE" stamp "$1" "$2" "$3"
+}
 tap_play() {
-  local sequence="$1" click x y
+  local sequence="$1" click x y ev="$DIAG/d008d-$1"
+  mkdir -p "$ev"
   CHECKPOINT="$sequence-pre-tap"
+  stamp "$ev" 0 pre_xml_begin
   capture_ui
+  stamp "$ev" 0 pre_xml_end
   click="$(locate_ui 'PLAY')"
   read -r x y <<< "$click"
   cp "$UI_XML" "$DIAG/$sequence-pre-tap.xml"
-  adb exec-out screencap -p > "$DIAG/$sequence-pre-tap.png"
+  cp "$UI_XML" "$ev/pre.xml"
+  stamp "$ev" 0 pre_png_begin
+  timeout 20s adb exec-out screencap -p > "$DIAG/$sequence-pre-tap.png"
+  stamp "$ev" 0 pre_png_end
+  cp "$DIAG/$sequence-pre-tap.png" "$ev/pre.png"
   adb shell run-as "$PACKAGE" cat files/game-state.json > "$DIAG/$sequence-pre-tap.json"
-  echo "SMOKE-TAP sequence=$sequence label=PLAY point=$x,$y viewport=${WIDTH}x${HEIGHT}" | tee -a "$DIAG/taps.log"
+  echo "SMOKE-TAP sequence=$sequence label=PLAY point=$x,$y viewport=$WIDTH x $HEIGHT" | tee -a "$DIAG/taps.log"
   CHECKPOINT="$sequence-post-tap"
-  adb shell input tap "$x" "$y"
-  adb exec-out screencap -p > "$DIAG/$sequence-post-tap.png"
-  if capture_ui; then cp "$UI_XML" "$DIAG/$sequence-post-tap.xml"; fi
+  stamp "$ev" 0 tap_begin
+  timeout 20s adb shell input tap "$x" "$y"
+  stamp "$ev" 0 tap_end
+  stamp "$ev" 0 early_png_begin
+  timeout 20s adb exec-out screencap -p > "$DIAG/$sequence-post-tap.png"
+  stamp "$ev" 0 early_png_end
+  cp "$DIAG/$sequence-post-tap.png" "$ev/early-post-input.png"
+  stamp "$ev" 0 later_xml_begin
+  capture_ui
+  stamp "$ev" 0 later_xml_end
+  cp "$UI_XML" "$DIAG/$sequence-post-tap.xml"
+  cp "$UI_XML" "$ev/later-post-input.xml"
+}
+capture_verified_classic() {
+  local sequence="$1" score="$2" name="$3" attempt
+  local ev="$DIAG/d008d-$1" folder
+  CHECKPOINT="$sequence-visual-bracket"
+  for attempt in 1 2 3; do
+    folder="$ev/attempt-$attempt"
+    mkdir -p "$folder"
+    stamp "$ev" "$attempt" before_xml_begin
+    if ! capture_ui; then continue; fi
+    stamp "$ev" "$attempt" before_xml_end
+    cp "$UI_XML" "$folder/before.xml"
+    stamp "$ev" "$attempt" png_begin
+    if ! timeout 20s adb exec-out screencap -p > "$folder/frame.png"; then continue; fi
+    stamp "$ev" "$attempt" png_end
+    stamp "$ev" "$attempt" after_xml_begin
+    if ! capture_ui; then continue; fi
+    stamp "$ev" "$attempt" after_xml_end
+    cp "$UI_XML" "$folder/after.xml"
+    if python3 "$EVIDENCE" verify "$ev" "$attempt" "$score" 2>&1 | tee "$folder/verifier.log"; then
+      timeout 10s adb shell run-as "$PACKAGE" cat files/game-state.json > "$folder/after-state.json"
+      python3 - "$DIAG/$sequence-accepted.json" "$folder/after-state.json" <<'PY'
+import json,sys
+with open(sys.argv[1]) as a, open(sys.argv[2]) as b:
+    if json.load(a)!=json.load(b):
+        raise SystemExit('D008D disk state changed during capture')
+PY
+      cp "$folder/frame.png" "$SHOT_DIR/$name.png"
+      cmp "$folder/frame.png" "$SHOT_DIR/$name.png"
+      echo "REAL-ANDROID-SCREENSHOT-PASS $name.png $(wc -c < "$SHOT_DIR/$name.png")"
+      return 0
+    fi
+    echo "D008D-BRACKET-REJECT sequence=$sequence attempt=$attempt"
+  done
+  echo "D008D-BRACKET-FAIL sequence=$sequence" >&2
+  return 1
 }
 verify_restore_snapshot() {
   local sequence="$1" expected="$2"
@@ -174,9 +233,9 @@ launch_and_check() {
   verify_restore_snapshot "$sequence" "$TMP/fixture.json"
   adb shell pidof "$PACKAGE" >/dev/null
   if [[ "$sequence" == "first" ]]; then
-    capture_screen "02-real-android-gameplay-score73"
+    capture_verified_classic "$sequence" 73 "02-real-android-gameplay-score73"
   else
-    capture_screen "03-real-android-gameplay-restored"
+    capture_verified_classic "$sequence" 73 "03-real-android-gameplay-restored"
   fi
   echo 'SMOKE-RESTORE-SCORE-73-PASS'
 }
@@ -272,7 +331,7 @@ with open(sys.argv[1], encoding='utf-8') as f: before=json.load(f)
 with open(sys.argv[2], encoding='utf-8') as f: after=json.load(f)
 assert before==after, 'cold relaunch changed committed state'
 PY
-capture_screen "05-real-android-gameplay-drag-restored"
+capture_verified_classic drag-relaunch 78 "05-real-android-gameplay-drag-restored"
 echo 'SMOKE-REAL-DRAG-RELAUNCH-RNG-TURN-BOARD-PASS'
 
 # Negative native acceptance tests: a rejected placement must not mutate
@@ -331,3 +390,6 @@ done
 adb shell wm size reset
 adb shell wm density reset
 echo 'EMULATOR-ALL-RESPONSIVE-SIZES-PASS'
+python3 "$EVIDENCE" negative-controls "$SHOT_DIR" 2>&1 | tee "$DIAG/d008d-actual-controls.log"
+(cd "$SHOT_DIR" && find diagnostics -type f -print0 | sort -z | xargs -0 sha256sum > D008D_DIAGNOSTICS_SHA256SUMS.txt)
+git rev-parse HEAD > "$SHOT_DIR/D008D_SOURCE_HEAD.txt"
