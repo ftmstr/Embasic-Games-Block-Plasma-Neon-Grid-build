@@ -172,13 +172,21 @@ jobs:
             done
             cmp d007-evidence/process-a/capture-contract.json "d007-evidence/$dir/capture-contract.json"
           done
-          cmp d007-evidence/process-a/start-1.png tool/goldens/02-gameplay-start-flutter.png
           cp tool/goldens/02-gameplay-start-flutter.png d007-evidence/canonical-start.png
+          echo 'D007-CROSS-PROCESS-PASS four direct PNG/state captures byte equal'
+      - name: Verify unmasked canonical RGBA against direct capture
+        run: flutter test --reporter expanded tool/verify_d007_capture_test.dart
+      - name: Record deterministic capture provenance
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -d d007-evidence
           git rev-parse HEAD > d007-evidence/SOURCE_HEAD.txt
           flutter --version --machine > d007-evidence/flutter-version.json
           (cd d007-evidence && find . -type f ! -name SHA256SUMS.txt -print0 | sort -z | xargs -0 sha256sum > SHA256SUMS.txt)
-          echo 'D007-CROSS-PROCESS-PASS four PNG/state captures and canonical PNG byte equal'
       - name: Publish deterministic capture evidence
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: block-plasma-d007-evidence-${{ github.run_number }}
