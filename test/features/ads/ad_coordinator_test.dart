@@ -87,8 +87,18 @@ class Fixture {
   }
 }
 
+// Preserve every assertion and name; add an explicit post-assertion marker.
+// The runner terminal status and named path must also be checked.
+void namedAdTest(String name, FutureOr<void> Function() body) {
+  test(name, () async {
+    await body();
+    // ignore: avoid_print
+    print('ADS02_A_ASSERTIONS_COMPLETED BASE $name');
+  });
+}
+
 void main() {
-  test('ENROLLMENT-01/03 first observed session persists, never imports stats', () async {
+  namedAdTest('ENROLLMENT-01/03 first observed session persists, never imports stats', () async {
     final f = Fixture(); await f.enroll();
     for (var i=0; i<99; i++) await f.complete(await f.run());
     f.clock.ms=420000;
@@ -96,35 +106,35 @@ void main() {
     expect(f.store.value!.completedGames, 100); expect(f.gateway.shows, 0);
     expect(f.store.value!.sessionBudgetUsed, 0);
   });
-  test('ENROLLMENT-02 missing state is not enrollment proof', () async {
+  namedAdTest('ENROLLMENT-02 missing state is not enrollment proof', () async {
     final f=Fixture(); expect(await f.coordinator.enroll('e',trusted:false),isFalse);
     expect(await f.coordinator.open('e', minimumRevision:0,trusted:true),isFalse);
     expect(f.store.value,isNull);
   });
-  test('ENROLLMENT-05 unavailable read disables ads', () async {
+  namedAdTest('ENROLLMENT-05 unavailable read disables ads', () async {
     final f=Fixture(); f.store.failRead=true; expect(await f.coordinator.enroll('e',trusted:true),isFalse);
     expect(await f.coordinator.registerGame(1),isNull);
   });
-  test('ENROLLMENT-06 revision rollback rejected', () async {
+  namedAdTest('ENROLLMENT-06 revision rollback rejected', () async {
     final f=Fixture(); await f.enroll();
     final second=AdCoordinator(f.store,f.clock,f.gateway,()=>f.live);
     expect(await second.open('enrollment', minimumRevision:99,trusted:true),isFalse);
   });
-  test('IDENTITY-01/02 exact completion recorded once', () async {
+  namedAdTest('IDENTITY-01/02 exact completion recorded once', () async {
     final f=Fixture(); await f.later(); final r=await f.run();
     await f.complete(r); await f.complete(r);
     expect(f.store.value!.completedGames,1); expect(f.gateway.shows,0);
   });
-  test('IDENTITY-04 failed save never increments', () async {
+  namedAdTest('IDENTITY-04 failed save never increments', () async {
     final f=Fixture(); await f.later(); final r=await f.run();
     await f.complete(r,durable:false); expect(f.store.value!.completedGames,0);
     expect(f.gateway.shows,0);
   });
-  test('IDENTITY-05 no genuine GameOver never increments', () async {
+  namedAdTest('IDENTITY-05 no genuine GameOver never increments', () async {
     final f=Fixture(); await f.later(); await f.complete(await f.run(),genuine:false);
     expect(f.store.value!.completedGames,0);
   });
-  test('IDENTITY-06/08 abandoned run cannot replay; identities distinct', () async {
+  namedAdTest('IDENTITY-06/08 abandoned run cannot replay; identities distinct', () async {
     final f=Fixture(); await f.later(); final old=await f.run();
     expect(await f.coordinator.registerGame(1),isNull);
     final newer=(await f.coordinator.registerGame(1,abandonPrevious:true))!;
@@ -132,20 +142,20 @@ void main() {
     expect(f.store.value!.completedGames,0); await f.complete(newer);
     expect(f.store.value!.completedGames,1);
   });
-  test('IDENTITY-07 unknown future sequence denied', () async {
+  namedAdTest('IDENTITY-07 unknown future sequence denied', () async {
     final f=Fixture(); await f.later(); final r=await f.run();
     await f.complete(RunIdentity(r.epoch,r.gameSeq+1,r.routeGeneration,r.sessionId));
     expect(f.store.value!.completedGames,0);
   });
   for(final seconds in [419,420,421]) {
-    test('CLOCK boundary $seconds seconds', () async {
+    namedAdTest('CLOCK boundary $seconds seconds', () async {
       final f=Fixture(); await f.warm(); f.clock.ms=seconds*1000;
       final result=await f.offer(); expect(result,seconds<420?'DENY_COOLDOWN':'ALLOW');
       expect(f.gateway.shows,seconds<420?0:1); if(f.gateway.shows>0) await f.terminal();
     });
   }
   for(final mode in ['wall backwards','wall forward','mono backwards','epoch change','unavailable','offset change']) {
-    test('CLOCK invalid $mode', () async {
+    namedAdTest('CLOCK invalid $mode', () async {
       final f=Fixture(); await f.warm(); final r=await f.run();
       switch(mode) {
         case 'wall backwards': f.clock.wallShift=-1000000; break;
@@ -159,32 +169,32 @@ void main() {
       expect(f.store.value!.dayBudgetUsed,0);
     });
   }
-  test('CLOCK-07 new session requires its own 420 seconds', () async {
+  namedAdTest('CLOCK-07 new session requires its own 420 seconds', () async {
     final f=Fixture(); await f.warm(); expect(await f.coordinator.startSession(3,trusted:true),isTrue);
     f.clock.ms+=419000; expect(await f.offer(),'DENY_COOLDOWN');
   });
-  test('CLOCK-08 trusted midnight resets day only', () async {
+  namedAdTest('CLOCK-08 trusted midnight resets day only', () async {
     final f=Fixture(); await f.warm(); expect(await f.offer(),'ALLOW'); await f.terminal();
     f.clock.ms=12*60*60*1000;
     expect(await f.coordinator.advanceDay(trusted:true),isTrue);
     expect(f.store.value!.dayBudgetUsed,0); expect(f.store.value!.sessionBudgetUsed,1);
   });
-  test('CLOCK-09 untrusted rollover retains budgets', () async {
+  namedAdTest('CLOCK-09 untrusted rollover retains budgets', () async {
     final f=Fixture(); await f.warm(); expect(await f.offer(),'ALLOW'); await f.terminal();
     f.clock.ms=12*60*60*1000;
     expect(await f.coordinator.advanceDay(trusted:false),isFalse); expect(f.store.value!.dayBudgetUsed,1);
   });
-  test('CAPS-02 first three games deny even after 420s', () async {
+  namedAdTest('CAPS-02 first three games deny even after 420s', () async {
     final f=Fixture(); await f.warm(games:2); expect(await f.offer(),'DENY_FIRST_THREE_GAMES');
   });
-  test('CAPS-04/05 conservative game gap 2 vs 3', () async {
+  namedAdTest('CAPS-04/05 conservative game gap 2 vs 3', () async {
     final f=Fixture(); await f.warm(); expect(await f.offer(),'ALLOW'); await f.terminal();
     f.clock.ms+=420000;
     expect(await f.offer(),'DENY_GAME_GAP'); expect(await f.offer(),'DENY_GAME_GAP');
     expect(await f.offer(),'ALLOW'); await f.terminal();
     expect(f.store.value!.sessionBudgetUsed,2); expect(f.store.value!.sessionImpressions,0);
   });
-  test('CAPS-07 session cap and CAPS-10 verified new session', () async {
+  namedAdTest('CAPS-07 session cap and CAPS-10 verified new session', () async {
     final f=Fixture(); await f.warm(); await f.offer(); await f.terminal();
     f.clock.ms+=420000; for(var i=0;i<3;i++) await f.offer(); await f.terminal();
     f.clock.ms+=420000; for(var i=0;i<2;i++) await f.offer();
@@ -192,7 +202,7 @@ void main() {
     expect(await f.coordinator.startSession(3,trusted:true),isTrue);
     expect(f.store.value!.sessionBudgetUsed,0); expect(f.store.value!.dayBudgetUsed,2);
   });
-  test('CAPS-08 day cap survives sessions', () async {
+  namedAdTest('CAPS-08 day cap survives sessions', () async {
     final f=Fixture(); await f.warm(); await f.offer(); await f.terminal();
     for(var i=0;i<3;i++) {
       if(i==1) expect(await f.coordinator.startSession(3,trusted:true),isTrue);
@@ -204,19 +214,19 @@ void main() {
     expect(await f.offer(),'DENY_DAILY_CAP'); expect(f.store.value!.dayBudgetUsed,4);
   });
   for(final flag in ['enabled','appReady','consent','ageUnknown','under18','online','foreground','safe','drag','loaded','reward','showing']) {
-    test('GUARDS $flag denies and never retries same result', () async {
+    namedAdTest('GUARDS $flag denies and never retries same result', () async {
       final f=Fixture(); await f.warm(); final r=await f.run();
       f.live=f.live.withDenied(flag); expect(await f.complete(r),isNot('ALLOW'));
       f.live=const AdLiveState.adultReady(1); expect(await f.complete(r),isNot('ALLOW'));
       expect(f.gateway.shows,0);
     });
   }
-  test('ATOMIC-01 concurrent same result one handoff', () async {
+  namedAdTest('ATOMIC-01 concurrent same result one handoff', () async {
     final f=Fixture(); await f.warm(); final r=await f.run();
     final outcomes=await Future.wait([f.complete(r),f.complete(r)]);
     expect(outcomes.where((x)=>x=='ALLOW').length,1); expect(f.gateway.shows,1); await f.terminal();
   });
-  test('ATOMIC-03/10 two owners same revision only one CAS', () async {
+  namedAdTest('ATOMIC-03/10 two owners same revision only one CAS', () async {
     final f=Fixture(); await f.warm(); final r=await f.run();
     final other=AdCoordinator(f.store,f.clock,f.gateway,()=>f.live);
     expect(await other.open('enrollment',minimumRevision:f.store.value!.revision,trusted:true),isTrue);
@@ -225,7 +235,7 @@ void main() {
     expect(outcomes.where((x)=>x=='ALLOW').length,1); expect(f.gateway.shows,1); await f.terminal();
   });
   for(final ambiguous in [false,true]) {
-    test('ATOMIC write failure ambiguous=$ambiguous', () async {
+    namedAdTest('ATOMIC write failure ambiguous=$ambiguous', () async {
       final f=Fixture(); await f.warm(); final r=await f.run();
       f.store.failWrite=!ambiguous; f.store.lostAck=ambiguous;
       expect(await f.complete(r),isNot('ALLOW')); expect(f.gateway.shows,0);
@@ -233,54 +243,54 @@ void main() {
       expect(await f.complete(r),isNot('ALLOW')); expect(f.gateway.shows,0);
     });
   }
-  test('GUARDS-10 retry during pending CAS invalidates before handoff', () async {
+  namedAdTest('GUARDS-10 retry during pending CAS invalidates before handoff', () async {
     final f=Fixture(); await f.warm(); final r=await f.run(); final gate=Completer<void>();
     f.store.pause=gate; final pending=f.complete(r); await Future<void>.delayed(Duration.zero);
     f.coordinator.invalidate(); gate.complete(); expect(await pending,isNot('ALLOW'));
     expect(f.gateway.shows,0); expect(f.store.value!.sessionBudgetUsed,1);
   });
-  test('ATOMIC-07 stalled CAS times out and late completion never shows', () async {
+  namedAdTest('ATOMIC-07 stalled CAS times out and late completion never shows', () async {
     final f=Fixture(); await f.warm(); final r=await f.run(); final gate=Completer<void>();
     f.store.pause=gate; expect(await f.complete(r),isNot('ALLOW')); gate.complete();
     await Future<void>.delayed(Duration.zero); expect(f.gateway.shows,0);
   });
-  test('ATOMIC-08/09 unresolved reservation cannot be restored as opportunity', () async {
+  namedAdTest('ATOMIC-08/09 unresolved reservation cannot be restored as opportunity', () async {
     final f=Fixture(); await f.warm(); await f.offer();
     final other=AdCoordinator(f.store,f.clock,f.gateway,()=>f.live);
     expect(await other.open('enrollment',minimumRevision:f.store.value!.revision,trusted:true),isFalse);
     expect(f.gateway.shows,1); await f.terminal();
   });
-  test('CALLBACK-01/02 confirmed impression exactly once, no refund', () async {
+  namedAdTest('CALLBACK-01/02 confirmed impression exactly once, no refund', () async {
     final f=Fixture(); await f.warm(); await f.offer();
     f.gateway.event(AdEventKind.impression); f.gateway.event(AdEventKind.impression);
     await f.coordinator.drain(); expect(f.store.value!.dayImpressions,1);
     await f.terminal(); expect(f.store.value!.dayBudgetUsed,1);
   });
-  test('CALLBACK-04/07 terminal before impression never invents actual', () async {
+  namedAdTest('CALLBACK-04/07 terminal before impression never invents actual', () async {
     final f=Fixture(); await f.warm(); await f.offer(); await f.terminal();
     f.gateway.event(AdEventKind.impression); await f.coordinator.drain();
     expect(f.store.value!.dayImpressions,0); expect(f.store.value!.dayBudgetUsed,1);
   });
-  test('CALLBACK-05 gateway throw retains budget and does not escape', () async {
+  namedAdTest('CALLBACK-05 gateway throw retains budget and does not escape', () async {
     final f=Fixture(); await f.warm(); f.gateway.throws=true;
     expect(await f.offer(),isNot('ALLOW')); expect(f.store.value!.dayBudgetUsed,1);
     expect(f.store.value!.dayImpressions,0);
   });
-  test('CALLBACK-06 expire then late impression', () async {
+  namedAdTest('CALLBACK-06 expire then late impression', () async {
     final f=Fixture(); await f.warm(); await f.offer(); f.coordinator.expire();
     f.gateway.event(AdEventKind.impression); await f.coordinator.drain();
     expect(f.store.value!.dayImpressions,0); expect(f.store.value!.dayBudgetUsed,1);
   });
-  test('CALLBACK-09 reward callback ignored', () async {
+  namedAdTest('CALLBACK-09 reward callback ignored', () async {
     final f=Fixture(); await f.warm(); await f.offer(); f.gateway.event(AdEventKind.reward);
     await f.coordinator.drain(); expect(f.store.value!.dayImpressions,0); await f.terminal();
   });
-  test('CALLBACK-08 failed impression write locks coordinator', () async {
+  namedAdTest('CALLBACK-08 failed impression write locks coordinator', () async {
     final f=Fixture(); await f.warm(); await f.offer(); f.store.failWrite=true;
     f.gateway.event(AdEventKind.impression); await f.coordinator.drain();
     expect(f.store.value!.dayImpressions,0); expect(await f.coordinator.registerGame(1),isNull);
   });
-  test('SCHEMA strict decoding and invariant violations', () {
+  namedAdTest('SCHEMA strict decoding and invariant violations', () {
     final l=AdLedger.enrolled('e',FakeClock().sample()!); final j=l.toJson();
     for(final delta in <Map<String,Object?>>[{'schemaVersion':2},{'extra':1},{'revision':true},{'completedGames':-1},{'dayImpressions':1},{'revision':9007199254740992},{'revision':null}]) {
       expect(()=>AdLedger.fromJson({...j,...delta}),throwsFormatException);
@@ -288,19 +298,19 @@ void main() {
     final missing=Map<String,Object?>.of(j)..remove('revision'); expect(()=>AdLedger.fromJson(missing),throwsFormatException);
     expect(AdLedger.fromJson(j).toJson(),j);
   });
-  test('IDENTITY-03 restored run cannot complete on newly opened coordinator', () async {
+  namedAdTest('IDENTITY-03 restored run cannot complete on newly opened coordinator', () async {
     final f=Fixture(); await f.later(); final r=await f.run();
     final other=AdCoordinator(f.store,f.clock,f.gateway,()=>f.live);
     expect(await other.open('enrollment',minimumRevision:f.store.value!.revision,trusted:true),isTrue);
     expect(await other.complete(GameCompletion(r,durable:true,genuine:true)),isNot('ALLOW'));
     expect(f.store.value!.completedGames,0);
   });
-  test('IDENTITY stale live route before completion is not counted', () async {
+  namedAdTest('IDENTITY stale live route before completion is not counted', () async {
     final f=Fixture(); await f.later(); final r=await f.run();
     f.live=const AdLiveState.adultReady(2);
     expect(await f.complete(r),isNot('ALLOW')); expect(f.store.value!.completedGames,0);
   });
-  test('ATOMIC-03 real competing CAS on same fake store revision', () async {
+  namedAdTest('ATOMIC-03 real competing CAS on same fake store revision', () async {
     final f=Fixture(); await f.later();
     final other=AdCoordinator(f.store,f.clock,f.gateway,()=>f.live);
     expect(await other.open('enrollment',minimumRevision:f.store.value!.revision,trusted:true),isTrue);
@@ -308,42 +318,42 @@ void main() {
     final results=await Future.wait([f.coordinator.registerGame(1),other.registerGame(1)]);
     expect(results.whereType<RunIdentity>().length,1); expect(f.store.value!.revision,before+1);
   });
-  test('GUARDS-11 generation changes while reservation is pending', () async {
+  namedAdTest('GUARDS-11 generation changes while reservation is pending', () async {
     final f=Fixture(); await f.warm(); final r=await f.run(); final gate=Completer<void>();
     f.store.pause=gate; final pending=f.complete(r); await Future<void>.delayed(Duration.zero);
     f.live=const AdLiveState.adultReady(2); gate.complete();
     expect(await pending,isNot('ALLOW')); expect(f.gateway.shows,0); expect(f.store.value!.dayBudgetUsed,1);
   });
-  test('GUARDS consent revoked during CAS prevents fake handoff', () async {
+  namedAdTest('GUARDS consent revoked during CAS prevents fake handoff', () async {
     final f=Fixture(); await f.warm(); final r=await f.run(); final gate=Completer<void>();
     f.store.pause=gate; final pending=f.complete(r); await Future<void>.delayed(Duration.zero);
     f.live=f.live.withDenied('consent'); gate.complete();
     expect(await pending,isNot('ALLOW')); expect(f.gateway.shows,0); expect(f.store.value!.dayBudgetUsed,1);
   });
-  test('CALLBACK-03 wrong route token ignored', () async {
+  namedAdTest('CALLBACK-03 wrong route token ignored', () async {
     final f=Fixture(); await f.warm(); await f.offer(); final t=f.gateway.token!;
     final wrong=AdReservation(t.epoch,t.gameSeq,t.routeGeneration+1,t.sessionId,t.dayKey,t.issuedRevision,t.monotonicAnchor);
     f.gateway.event(AdEventKind.impression,wrong); await f.coordinator.drain();
     expect(f.store.value!.dayImpressions,0); await f.terminal();
   });
-  test('SCHEMA first-session charged budget is impossible', () {
+  namedAdTest('SCHEMA first-session charged budget is impossible', () {
     final l=AdLedger.enrolled('e',FakeClock().sample()!);
     expect(()=>AdLedger.fromJson({...l.toJson(),'sessionBudgetUsed':1}),throwsFormatException);
   });
-  test('SCHEMA reservation token scope mismatch rejected', () async {
+  namedAdTest('SCHEMA reservation token scope mismatch rejected', () async {
     final f=Fixture(); await f.warm(); await f.offer(); final l=f.store.value!;
     final token=l.activeReservation!.toJson(); token['routeGeneration']=99; token['dayKey']='2026-12-12';
     expect(()=>AdLedger.fromJson({...l.toJson(),'activeReservation':token}),throwsFormatException);
     await f.terminal();
   });
-  test('CAPS-09 retry invalidation does not reset session/day budget', () async {
+  namedAdTest('CAPS-09 retry invalidation does not reset session/day budget', () async {
     final f=Fixture(); await f.warm(); await f.offer(); await f.terminal();
     final old=f.store.value!; f.coordinator.invalidate();
     expect(f.store.value!.sessionBudgetUsed,old.sessionBudgetUsed);
     expect(f.store.value!.dayBudgetUsed,old.dayBudgetUsed);
     expect(f.store.value!.currentSessionId,old.currentSessionId);
   });
-  test('ISOLATION-03 immutable snapshot JSON roundtrip', () async {
+  namedAdTest('ISOLATION-03 immutable snapshot JSON roundtrip', () async {
     final f=Fixture(); await f.warm(); final l=f.store.value!; final j=l.toJson();
     j['completedGames']=99;
     expect(l.completedGames,3); expect(AdLedger.fromJson(l.toJson()).toJson(),l.toJson());
