@@ -1,0 +1,6 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Platform-only B1 candidate runner. Merged test manifest must be verified. -->
+    <instrumentation
+        android:name="com.embasicgames.block_plasma_neon_grid.ads.NativeAdStoreTest"
+        android:targetPackage="com.embasicgames.block_plasma_neon_grid" />
+</manifest>
