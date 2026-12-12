@@ -1,0 +1,7 @@
+# B1 test candidate
+
+`bash tool/ads02b1/run_host.sh` executes the actual platform-independent Kotlin parser, ledger transition and clock segment tests, then a separate Python host SQLite transaction model. This model is not Android adapter proof. Requires existing kotlinc/JDK/Python; adds no application dependency.
+
+Android test source uses the platform Instrumentation API. Existing CI does NOT compile/run androidTest or host tool automatically. In an authorized Android SDK environment, compile `:app:assembleDebug :app:assembleDebugAndroidTest`, inspect the merged test manifest for the custom runner, install the debug/test APKs on a disposable test emulator and run `adb shell am instrument -w <verified-test-package>/com.embasicgames.block_plasma_neon_grid.ads.NativeAdStoreTest`. Confirm nine distinct PASS lines, `ADS02_B1_NATIVE passed=9 failed=0`, process status and exact source SHA. If the manifest does not register the runner, leave NOT RUN until a separate approved test-only Gradle configuration change. Do not replace real game/ads data; each instrumentation case creates a random private no-backup test subdirectory. Test-only fixture creation is absent from production source.
+
+The native runner is authored, not compiled or executed here. No Android SDK or adb was available. B1 does not bind MethodChannel, instantiate in MainActivity, authorize enrollment, establish boot identity, authorize day/session reset, calibrate synchronous Dart samples, or start B2/B3. Runtime stays ad-free.
